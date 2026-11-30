@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261130-2">
+  <link rel="stylesheet" href="/styles.css?v=20261130-3">
 </head>
 <body>
   <header class="top">
@@ -266,7 +266,13 @@
             <button class="primary" type="submit">Tambah Lokasi</button>
             <p id="presetMessage" class="muted" role="status"></p>
           </form>
-          <div id="presetList" class="card-list"></div>
+          <div class="preset-tools">
+            <input id="presetSearch" type="search" placeholder="Cari nama atau alamat lokasi…" aria-label="Cari lokasi tersimpan" autocomplete="off">
+            <select id="presetStatusFilter" aria-label="Filter status lokasi"><option value="ALL">Semua status</option><option value="ACTIVE">Aktif</option><option value="INACTIVE">Nonaktif</option></select>
+          </div>
+          <p id="presetCount" class="muted preset-count"></p>
+          <div id="presetList" class="preset-list"></div>
+          <div id="presetPagination" class="pagination"></div>
         </div>
       </section>
 
@@ -332,8 +338,17 @@
 
       <!-- Account -->
       <section id="account" class="view" hidden>
-        <div class="panel">
-          <h2>Profil</h2>
+        <div class="account-hero">
+          <div id="accountAvatar" class="account-avatar" aria-hidden="true">?</div>
+          <div class="account-id">
+            <h2 id="accountName">—</h2>
+            <span id="accountRole" class="account-role"></span>
+            <p id="accountContact"></p>
+          </div>
+        </div>
+        <div class="account-grid">
+        <div class="panel account-card">
+          <div class="account-card-head"><span class="account-icon">👤</span><div><h2>Profil</h2><p class="muted">Nama dan kontak ini dipakai otomatis saat membuat order.</p></div></div>
           <form id="selfProfileForm">
             <div class="formgrid">
               <label>Nama lengkap<input name="name" id="profileName" required minlength="2" maxlength="100"></label>
@@ -344,23 +359,26 @@
             <p id="selfProfileMessage" class="muted" role="status"></p>
           </form>
         </div>
-        <div class="panel">
-          <h2>Keamanan Akun</h2>
+        <div class="panel account-card">
+          <div class="account-card-head"><span class="account-icon">🔒</span><div><h2>Keamanan Akun</h2><p class="muted">Setelah ganti password, perangkat lain otomatis keluar.</p></div></div>
           <form id="selfPasswordForm">
-            <label>Password saat ini<input name="current_password" type="password" required autocomplete="current-password"></label>
-            <div class="formgrid">
-              <label>Password baru<input name="new_password" type="password" minlength="12" required autocomplete="new-password"></label>
-              <label>Ulangi password baru<input name="confirm_password" type="password" minlength="12" required autocomplete="new-password"></label>
-            </div>
+            <label>Password saat ini<span class="pw-wrap"><input name="current_password" type="password" required autocomplete="current-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
+            <label>Password baru<span class="pw-wrap"><input id="newPassword" name="new_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
+            <div class="pw-meter" aria-hidden="true"><i id="pwMeterBar"></i></div>
+            <p id="pwHint" class="muted pw-hint">Minimal 12 karakter. Campur huruf besar, angka, atau simbol agar lebih kuat.</p>
+            <label>Ulangi password baru<span class="pw-wrap"><input id="confirmPassword" name="confirm_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
+            <p id="pwMatch" class="muted pw-hint"></p>
             <button class="primary">Ganti Password</button>
             <p id="selfPasswordMessage" class="muted" role="status"></p>
           </form>
         </div>
+        </div>
+        <div class="account-footer"><button id="accountLogout" type="button" class="ghost">Keluar dari akun</button></div>
       </section>
     </section>
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261130-2"></script>
+  <script src="/app.js?v=20261130-3"></script>
 </body>
 </html>
