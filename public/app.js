@@ -272,6 +272,28 @@ function renderPresets(){
  }
 }
 {let t;$("#presetSearch")?.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(()=>{presetPage=1;renderPresets()},150)});$("#presetStatusFilter")?.addEventListener("change",()=>{presetPage=1;renderPresets()})}
+let notifyState={enabled:false,recipients:[]},notifyDirty=false;
+async function loadNotify(){const msg=$("#notifyMessage");try{notifyState=await api("/api/admin/notify");notifyDirty=false;msg.textContent="";renderNotify()}catch(e){msg.textContent=e.message}}
+function renderNotify(){
+ const root=$("#notifyList");$("#notifyEnabled").checked=!!notifyState.enabled;root.replaceChildren();
+ if(!notifyState.recipients.length){root.innerHTML='<div class="empty">Belum ada nomor admin. Tambahkan di bawah.</div>';return}
+ const el=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x};
+ notifyState.recipients.forEach((r,i)=>{
+  const row=el("article","preset-row"+(r.active?"":" off")),main=el("div","preset-main"),top=el("div","preset-top");
+  top.append(el("b",null,r.name),el("span","pill "+(r.active?"status-success":""),r.active?"Aktif":"Nonaktif"));
+  main.append(top,el("p",null,r.phone+(r.key_hint?" · API key "+r.key_hint:r.apikey?" · API key baru":"")));
+  if(r.last){const t=new Date(r.last.at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});main.append(el("small",r.last.ok?"notify-ok":"notify-fail",(r.last.ok?"✓ Terakhir terkirim ":"✕ Gagal ")+t+(r.last.ok?"":" — "+r.last.msg)))}
+  const actions=el("div","preset-actions");
+  const mk=(label,cls,fn)=>{const b=el("button",cls,label);b.type="button";b.onclick=fn;actions.append(b)};
+  mk(r.active?"Nonaktifkan":"Aktifkan","ghost compact",()=>{r.active=!r.active;notifyDirty=true;renderNotify();$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+  mk("Hapus","danger-ghost compact",()=>{if(!confirm("Hapus "+r.name+" dari penerima notifikasi?"))return;notifyState.recipients.splice(i,1);notifyDirty=true;renderNotify();$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+  row.append(main,actions);root.append(row);
+ });
+}
+$("#notifyEnabled")?.addEventListener("change",e=>{notifyState.enabled=e.target.checked;notifyDirty=true;$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+$("#notifyAddForm")?.addEventListener("submit",e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));if(notifyState.recipients.length>=10)return alert("Maksimal 10 nomor admin.");notifyState.recipients.push({name:v.name.trim(),phone:v.phone.trim(),apikey:v.apikey.trim(),active:true});if(notifyState.recipients.length===1)notifyState.enabled=true;notifyDirty=true;e.target.reset();renderNotify();$("#notifyMessage").textContent="Nomor ditambahkan. Klik Simpan, lalu Kirim tes."});
+$("#notifySave")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#notifyMessage");b.disabled=true;msg.textContent="Menyimpan…";try{notifyState=await api("/api/admin/notify",{method:"POST",body:JSON.stringify({enabled:notifyState.enabled,recipients:notifyState.recipients.map(r=>({id:r.id,name:r.name,phone:r.phone,apikey:r.apikey||"",active:r.active}))})});notifyDirty=false;renderNotify();msg.textContent=notifyState.enabled?"Tersimpan. Notifikasi order baru aktif.":"Tersimpan. Notifikasi sedang nonaktif."}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
+$("#notifyTest")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#notifyMessage");if(notifyDirty)return msg.textContent="Simpan perubahan dulu sebelum kirim tes.";b.disabled=true;msg.textContent="Mengirim pesan tes…";try{const d=await api("/api/admin/notify/test",{method:"POST",body:"{}"});msg.textContent=d.results.map(x=>(x.ok?"✓ ":"✕ ")+x.name+": "+x.msg).join(" · ");await loadNotify();msg.textContent=d.results.map(x=>(x.ok?"✓ ":"✕ ")+x.name+": "+x.msg).join(" · ")}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
 function renderAccount(){
  if(!me)return;const nm=(me.name||"").trim();
  $("#accountAvatar").textContent=(nm.split(/\s+/).slice(0,2).map(w=>w[0]).join("")||"?").toUpperCase();
@@ -285,7 +307,7 @@ document.querySelectorAll(".pw-toggle").forEach(b=>b.onclick=()=>{const i=b.prev
 $("#accountLogout")?.addEventListener("click",()=>$("#logout")?.click());
 $("#presetForm")?.addEventListener("submit",async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.lat=Number(v.lat);v.lng=Number(v.lng);const msg=$("#presetMessage");msg.textContent="Menyimpan…";try{await api("/api/admin/presets",{method:"POST",body:JSON.stringify(v)});e.target.reset();msg.textContent="Preset lokasi berhasil ditambahkan.";await loadPresets();$("#presetForm").hidden=true}catch(err){msg.textContent=err.message}});
 $("#refreshPresets")?.addEventListener("click",loadPresets);
-document.querySelectorAll("[data-settings-tab]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-settings-tab]").forEach(x=>x.classList.toggle("active",x===b));$("#settingsPricing").hidden=b.dataset.settingsTab!=="pricing";$("#settingsPresets").hidden=b.dataset.settingsTab!=="presets";if(b.dataset.settingsTab==="presets")loadPresets()}));
+document.querySelectorAll("[data-settings-tab]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-settings-tab]").forEach(x=>x.classList.toggle("active",x===b));$("#settingsPricing").hidden=b.dataset.settingsTab!=="pricing";$("#settingsPresets").hidden=b.dataset.settingsTab!=="presets";$("#settingsNotify").hidden=b.dataset.settingsTab!=="notify";if(b.dataset.settingsTab==="presets")loadPresets();if(b.dataset.settingsTab==="notify")loadNotify()}));
 async function loadPricing(){
  try{
   const d=await api("/api/admin/pricing"),root=$("#pricingList");window.adminPricing={};(d.rules||[]).forEach(r=>window.adminPricing[r.service_type]=r);updateFare();root.replaceChildren();

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261130-3">
+  <link rel="stylesheet" href="/styles.css?v=20261130-4">
 </head>
 <body>
   <header class="top">
@@ -223,6 +223,7 @@
         <div class="segmented settings-tabs">
           <button type="button" class="active" data-settings-tab="pricing">Tarif</button>
           <button type="button" data-settings-tab="presets">Lokasi Tersimpan</button>
+          <button type="button" data-settings-tab="notify">Notifikasi WA</button>
         </div>
         <div id="settingsPricing" class="panel">
           <div class="section-head">
@@ -243,6 +244,34 @@
             <p id="pricingMessage" class="muted" role="status"></p>
           </form>
           <div id="pricingList" class="card-list"></div>
+        </div>
+        <div id="settingsNotify" class="panel" hidden>
+          <div class="section-head">
+            <div><h2>Notifikasi WhatsApp</h2><p class="muted">Kirim pesan otomatis ke nomor admin setiap ada order baru.</p></div>
+          </div>
+          <label class="switch-row"><input id="notifyEnabled" type="checkbox"><span class="switch" aria-hidden="true"></span><span><b>Aktifkan notifikasi order baru</b><small>Pesan dikirim lewat layanan gratis CallMeBot.</small></span></label>
+          <details class="notify-guide">
+            <summary>Cara mendaftarkan nomor admin (sekali per nomor)</summary>
+            <ol>
+              <li>Buka halaman resmi <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">CallMeBot WhatsApp</a> dan simpan nomor bot yang tertera di sana ke kontak HP admin.</li>
+              <li>Dari WhatsApp nomor admin, kirim pesan <code>I allow callmebot to send me messages</code> ke nomor bot tersebut.</li>
+              <li>Tunggu balasan berisi <b>API key</b> (biasanya kurang dari 2 menit; kalau tidak datang, coba lagi besok).</li>
+              <li>Masukkan nama, nomor WA, dan API key di bawah, lalu klik <b>Simpan</b> dan <b>Kirim tes</b>.</li>
+            </ol>
+            <p class="muted">Catatan: pesan datang dari nomor bot CallMeBot, bukan nomor kantor. Layanan gratis ini ditujukan untuk pemakaian pribadi dan bisa sesekali lambat.</p>
+          </details>
+          <div id="notifyList" class="preset-list notify-list"></div>
+          <form id="notifyAddForm" class="notify-add">
+            <input name="name" placeholder="Nama (mis. Admin Rina)" maxlength="60" required aria-label="Nama penerima">
+            <input name="phone" placeholder="No. WA (08…)" inputmode="tel" maxlength="20" required aria-label="Nomor WhatsApp">
+            <input name="apikey" placeholder="API key CallMeBot" maxlength="64" required autocomplete="off" aria-label="API key CallMeBot">
+            <button class="secondary compact" type="submit">+ Tambah</button>
+          </form>
+          <div class="notify-actions">
+            <button id="notifySave" class="primary" type="button">Simpan</button>
+            <button id="notifyTest" class="secondary" type="button">Kirim tes</button>
+          </div>
+          <p id="notifyMessage" class="muted" role="status"></p>
         </div>
         <div id="settingsPresets" class="panel" hidden>
           <div class="section-head">
@@ -379,6 +408,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261130-3"></script>
+  <script src="/app.js?v=20261130-4"></script>
 </body>
 </html>

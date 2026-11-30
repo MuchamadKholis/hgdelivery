@@ -1,4 +1,5 @@
 import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
+import{notifyNewOrder,handleNotifyAdmin}from"./notify.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -59,7 +60,7 @@ async function uploadDriveProof(env,file,orderId){
   const meta=await sent.json();if(!sent.ok||!meta.id)throw new Error("Upload foto ke Google Drive gagal");return meta;
 }
 
-async function api(r,env){const u=new URL(r.url),p=u.pathname;
+async function api(r,env,ctx){const u=new URL(r.url),p=u.pathname;
 if(!["GET","HEAD","OPTIONS"].includes(r.method)){
   const origin=r.headers.get("Origin");
   if(!origin||origin!==u.origin)return json({error:"Permintaan lintas situs ditolak"},403);
@@ -355,6 +356,7 @@ if(assignMatch&&r.method==="PATCH"){
  ]);
  return json({ok:true,status:"ON_TRIP"});
 }
+{const nr=await handleNotifyAdmin(r,p,env,user,body);if(nr)return nr}
 if(p==="/api/presets"&&r.method==="GET"){
  const d=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key LIKE 'preset_location:%' ORDER BY setting_key").all();
  const locations=(d.results||[]).map(x=>{try{return JSON.parse(x.setting_value)}catch{return null}}).filter(x=>x&&x.active!==false);
@@ -464,6 +466,7 @@ if(p==="/api/orders"&&r.method==="POST"){
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,to_status,note) VALUES(?,?,?,'NEW_ORDER','Order dibuat')").bind(uid(),oid,user.id),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_CREATED','ORDER',?,?)").bind(uid(),user.id,oid,"Order "+code+" dibuat oleh "+user.role)
  ]);
+ {const job=notifyNewOrder(env,{order_code:code,type:b.type,customer_name:name,customer_phone:phone,pickup_datetime:b.pickup_datetime,vehicle,passenger_count:b.passenger_count,item_type:b.item_type,recipient_name:b.recipient_name,pickup_label:b.pickup_label.trim(),destination_label:b.destination_label.trim(),distance_km:distance,total,created_by:user.role},u.origin).catch(e=>console.error("NOTIFY_NEW_ORDER_FAILED",String(e)));if(ctx?.waitUntil)ctx.waitUntil(job);else await job}
  return json({ok:true,order_code:code,total_payment:total,distance_km:distance},201);
 }
 const m=p.match(/^\/api\/orders\/([\w-]+)\/status$/);
@@ -485,4 +488,4 @@ if(m&&r.method==="PATCH"){
  return json({ok:true});
 }
 return json({error:"Endpoint tidak ditemukan"},404)}
-export default{async fetch(r,env){const u=new URL(r.url);if(u.pathname.startsWith("/api/")){try{return await api(r,env)}catch(e){return json({error:"Kesalahan server",detail:env.ENVIRONMENT==="development"?String(e):undefined},500)}}return env.ASSETS.fetch(r)}};
+export default{async fetch(r,env,ctx){const u=new URL(r.url);if(u.pathname.startsWith("/api/")){try{return await api(r,env,ctx)}catch(e){return json({error:"Kesalahan server",detail:env.ENVIRONMENT==="development"?String(e):undefined},500)}}return env.ASSETS.fetch(r)}};

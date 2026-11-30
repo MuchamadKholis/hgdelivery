@@ -66,6 +66,10 @@ wrangler.cmd secret put GEOAPIFY_API_KEY
 
 Tanpa secret ini, pencarian tetap jalan memakai Photon/Nominatim, tetapi hasilnya lebih sering kosong. Hasil pencarian disimpan di Cloudflare Cache selama 7 hari sehingga kuota lebih hemat. Customer juga bisa menempel link Google Maps (`maps.app.goo.gl/...`) atau koordinat (`-6.13, 106.74`) di kotak pencarian.
 
+## 5b. Notifikasi WhatsApp order baru (CallMeBot, gratis)
+
+Atur di aplikasi: **Settings → Notifikasi WA**. Setiap nomor admin mendaftar sekali ke bot CallMeBot (petunjuk ada di halaman tersebut), lalu nama, nomor, dan API key dimasukkan dan disimpan. Tidak perlu secret Wrangler; API key disimpan di D1 dan tidak pernah dikirim balik utuh ke browser. Pengiriman berjalan di latar belakang sehingga tidak memperlambat pembuatan order, dan kegagalan kirim tidak menggagalkan order. Status kirim terakhir per nomor tampil di halaman pengaturan.
+
 ## 6. First administrator
 
 Before the first deployment used for a controlled setup, set a long, unique bootstrap secret:

@@ -399,3 +399,24 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .account-footer .ghost{color:var(--danger);border-color:#f1c7c3}
 @media (max-width:820px){.account-grid{grid-template-columns:1fr}}
 @media (max-width:420px){.account-hero{padding:18px;gap:12px}.account-avatar{width:54px;height:54px;font-size:19px}}
+
+/* ---------- notifikasi WA ---------- */
+.switch-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface-2);cursor:pointer;margin-bottom:12px}
+.switch-row input{position:absolute;opacity:0;pointer-events:none}
+.switch-row small{display:block;margin-top:2px}
+.switch{flex:none;width:42px;height:24px;border-radius:24px;background:#cfd8d3;position:relative;transition:background .15s}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:var(--sh-1);transition:transform .15s}
+.switch-row input:checked+.switch{background:var(--brand-600)}
+.switch-row input:checked+.switch::after{transform:translateX(18px)}
+.switch-row input:focus-visible+.switch{outline:2px solid var(--brand-600);outline-offset:2px}
+.notify-guide{border:1px dashed var(--line);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:13px}
+.notify-guide summary{cursor:pointer;font-weight:650;color:var(--brand-700)}
+.notify-guide ol{margin:10px 0 6px;padding-left:20px;display:grid;gap:6px}
+.notify-guide code{background:var(--brand-50);padding:1px 6px;border-radius:5px;font-size:12.5px}
+.notify-list{margin-bottom:12px}
+.notify-list .empty{border:0}
+.notify-ok{color:var(--ok)}
+.notify-fail{color:var(--danger)}
+.notify-add{display:grid;grid-template-columns:1fr 1fr 1.2fr auto;gap:8px;align-items:center}
+.notify-actions{display:flex;gap:8px;margin-top:14px}
+@media (max-width:720px){.notify-add{grid-template-columns:1fr}.notify-actions>*{flex:1}}
