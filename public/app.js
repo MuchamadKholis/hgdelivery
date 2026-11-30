@@ -54,14 +54,11 @@ function updateFare(){
  const type=$("#serviceTypeInput").value,vehicle=$("#vehicleTypeInput").value,km=routeKm;
  const key=type==="SEND"?"SEND":vehicle==="Mobil"?"RIDE_CAR":"RIDE_MOTOR",rule=publicPricing[key]||{},rate=Number(rule.rate_per_km??(type==="SEND"?2000:vehicle==="Mobil"?3500:1500)),minimum=Number(rule.minimum_price??(type==="SEND"?6000:5000));
  const total=km>0?Math.max(minimum,Math.round(km*rate)):0;
- const adminRule=window.adminPricing?.[key],courierRate=Number(adminRule?.courier_rate_per_km??1000),courier=Math.min(total,Math.round(km*courierRate)),company=total-courier;
  $("#fareServiceLabel").textContent=type==="SEND"?"TARIF HG SEND":"TARIF HG RIDE";$("#customerNameLabel").textContent=type==="SEND"?"Nama Pengirim *":"Nama Pemesan / Penumpang *";
  $("#fareRateLabel").textContent=rupiah(rate)+" / km";
  $("#fareTotalDisplay").textContent=rupiah(total);
  $("#fareDistanceDisplay").textContent=km.toLocaleString("id-ID",{minimumFractionDigits:1,maximumFractionDigits:1})+" km";
- $("#fareCourierSplit").textContent=rupiah(courier);
- $("#fareCompanySplit").textContent=rupiah(company);
- $("#fareSplitRow").hidden=me?.role!=="ADMIN";
+ $("#fareBanner").classList.toggle("send",type==="SEND");
  $("#rideFields").hidden=type!=="RIDE";
  $("#sendFields").hidden=type!=="SEND";
  $("#rideFields").querySelectorAll("input,select").forEach(x=>x.disabled=type!=="RIDE");

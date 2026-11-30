@@ -191,8 +191,12 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .fare-main strong{display:block;font-family:var(--font-display);font-size:32px;line-height:1.1;color:var(--lime);font-variant-numeric:tabular-nums}
 .fare-km{text-align:right}
 .fare-km b{font-size:18px;font-variant-numeric:tabular-nums}
-.fare-split{display:flex;gap:16px;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12);font-size:12.5px;color:#cfe0d7}
-.fare-split b{color:#fff}
+/* HG Send: kuning keemasan */
+.fare-card.send{background:linear-gradient(135deg,#b8860b 0%,#d4a017 55%,#e8b923 100%);color:#2b1d00}
+.fare-card.send::after{background:rgba(255,248,220,.22)}
+.fare-card.send .fare-top,.fare-card.send .fare-main small{color:#5c4200}
+.fare-card.send .fare-main strong{color:#2b1d00}
+.fare-card.send .fare-km b{color:#2b1d00}
 
 /* ---------- orders ---------- */
 .order-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px}
