@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261130">
+  <link rel="stylesheet" href="/styles.css?v=20261130-2">
 </head>
 <body>
   <header class="top">
@@ -320,7 +320,7 @@
             <label>Dari tanggal<input id="filterDateFrom" type="date"></label>
             <label>Sampai tanggal<input id="filterDateTo" type="date"></label>
             <label>Layanan<select id="filterService"><option value="ALL">Semua layanan</option><option value="RIDE">HG Ride</option><option value="SEND">HG Send</option></select></label>
-            <label>Status<select id="filterStatus"><option value="ALL">Semua status</option><option value="NEW_ORDER">New Order</option><option value="VERIFIED">Verified</option><option value="PROCESS">Process</option><option value="ON_TRIP">On Trip</option><option value="TRIP_COMPLETED">Trip Completed</option><option value="PENDING_PAYMENT">Pending Payment</option><option value="SUCCESS">Success</option><option value="RESCHEDULE">Reschedule</option><option value="CANCEL">Cancel</option></select></label>
+            <label>Status<select id="filterStatus"><option value="ALL">Semua status</option><option value="NEW_ORDER">Order baru</option><option value="VERIFIED">Dikonfirmasi</option><option value="RESCHEDULE">Dijadwalkan ulang</option><option value="ON_TRIP">Kurir jalan</option><option value="TRIP_COMPLETED">Trip selesai</option><option value="PENDING_PAYMENT">Menunggu pembayaran</option><option value="SUCCESS">Selesai</option><option value="CANCEL">Dibatalkan</option></select></label>
           </div>
           <div class="export-tools admin-only" hidden>
             <button id="exportOrders" class="secondary compact" type="button">⇩ Export CSV</button><span id="exportMessage" class="muted" role="status"></span>
@@ -361,6 +361,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261130"></script>
+  <script src="/app.js?v=20261130-2"></script>
 </body>
 </html>

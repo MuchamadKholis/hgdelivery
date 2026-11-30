@@ -174,6 +174,7 @@ if(proofParts.length===4&&proofParts[1]==="api"&&proofParts[2]==="proofs"&&proof
 
 const orderPaymentsMatch=p.match(/^\/api\/orders\/([\w-]+)\/payments$/);
 if(orderPaymentsMatch&&(r.method==="GET"||r.method==="POST"))return json({error:"Pencatatan nominal pembayaran tidak digunakan. Status pembayaran dikelola melalui Verified atau Pending."},410);
+const alasan=b=>typeof b?.reason==="string"?b.reason.trim().slice(0,300):"";
 const orderRescheduleMatch=p.match(/^\/api\/orders\/([\w-]+)\/reschedule$/);
 if(orderRescheduleMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
@@ -181,11 +182,12 @@ if(orderRescheduleMatch&&r.method==="PATCH"){
  if(typeof b?.pickup_datetime!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(b.pickup_datetime))return json({error:"Pilih tanggal dan jam baru yang valid."},400);
  const old=await env.DB.prepare("SELECT status,pickup_datetime FROM orders WHERE id=?").bind(orderRescheduleMatch[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
- if(!["NEW_ORDER","VERIFIED","RESCHEDULE"].includes(old.status))return json({error:"Order pada tahap ini tidak dapat dijadwalkan ulang."},409);
+ if(!["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP"].includes(old.status))return json({error:"Order pada tahap ini tidak dapat dijadwalkan ulang."},409);
+ const why=alasan(b);if(why.length<3)return json({error:"Tulis alasan reschedule (minimal 3 karakter)."},400);
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET pickup_datetime=?,status='RESCHEDULE',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(b.pickup_datetime,orderRescheduleMatch[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,'Jadwal penjemputan diperbarui')").bind(uid(),orderRescheduleMatch[1],user.id,old.status,"RESCHEDULE"),
-  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_RESCHEDULED','ORDER',?,?)").bind(uid(),user.id,orderRescheduleMatch[1],old.pickup_datetime+" -> "+b.pickup_datetime)
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderRescheduleMatch[1],user.id,old.status,"RESCHEDULE","Jadwal diubah ke "+b.pickup_datetime.replace("T"," ")+" · Alasan: "+why),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_RESCHEDULED','ORDER',?,?)").bind(uid(),user.id,orderRescheduleMatch[1],old.pickup_datetime+" -> "+b.pickup_datetime+" · "+why)
  ]);
  return json({ok:true,status:"RESCHEDULE",pickup_datetime:b.pickup_datetime});
 }
@@ -196,11 +198,12 @@ if(orderDistanceMatch&&r.method==="PATCH"){
  if(!Number.isFinite(distance)||distance<=0||distance>1000)return json({error:"Jarak harus lebih dari 0 dan maksimal 1.000 km."},400);
  const old=await env.DB.prepare("SELECT status,customer_rate_per_km,courier_rate_per_km,total_payment,distance_km,courier_share,price,minimum_price FROM orders WHERE id=?").bind(orderDistanceMatch[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
- if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order final tidak dapat diubah."},409);
+ if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order sudah final (lunas/dibatalkan), jarak tidak dapat diubah."},409);
  const customerRate=Number(old.customer_rate_per_km||0)||Math.round(Number(old.total_payment||old.price||0)/Math.max(Number(old.distance_km||0),0.1)),courierRate=Number(old.courier_rate_per_km||0)||Math.round(Number(old.courier_share||0)/Math.max(Number(old.distance_km||0),0.1));
  const total=Math.max(Number(old.minimum_price||0),Math.round(distance*customerRate)),courier=Math.min(total,Math.round(distance*courierRate)),company=total-courier;
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET distance_km=?,total_payment=?,price=?,courier_share=?,company_share=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(distance,total,total,courier,company,orderDistanceMatch[1]),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderDistanceMatch[1],user.id,old.status,old.status,"Jarak dikoreksi "+Number(old.distance_km||0)+" → "+distance+" km; total "+total),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_DISTANCE_CORRECTED','ORDER',?,?)").bind(uid(),user.id,orderDistanceMatch[1],"Jarak menjadi "+distance+" km; total "+total)
  ]);
  return json({ok:true,distance_km:distance,total_payment:total});
@@ -217,7 +220,7 @@ if(orderPaymentStatusMatch&&r.method==="PATCH"){
  const next=approved==="VERIFIED"?"SUCCESS":"PENDING_PAYMENT",pay=approved==="VERIFIED"?"PAID":"PENDING";
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET status=?,payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(next,pay,orderPaymentStatusMatch[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderPaymentStatusMatch[1],user.id,old.status,next,"Pembayaran "+approved.toLowerCase()),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderPaymentStatusMatch[1],user.id,old.status,next,approved==="VERIFIED"?"Pembayaran diverifikasi, order selesai":"Bukti pembayaran ditolak"+(alasan(b)?" · Alasan: "+alasan(b):"")),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"PAYMENT_STATUS_CHANGED","ORDER",orderPaymentStatusMatch[1],old.status+" -> "+next)
  ]);
  return json({ok:true,status:next,payment_status:pay});
@@ -339,15 +342,15 @@ if(activeMatch&&r.method==="PATCH"){
 const assignMatch=p.match(/^\/api\/orders\/([\w-]+)\/assign$/);
 if(assignMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const b=await body(r),courier=await env.DB.prepare("SELECT id FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
+ const b=await body(r),courier=await env.DB.prepare("SELECT id,name FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
  if(!courier)return json({error:"Pilih akun kurir aktif yang valid"},400);
  const order=await env.DB.prepare("SELECT id,courier_id,status FROM orders WHERE id=?").bind(assignMatch[1]).first();
  if(!order)return json({error:"Order tidak ditemukan"},404);
- if(!["VERIFIED","RESCHEDULE","ON_TRIP"].includes(order.status))return json({error:"Kurir hanya dapat ditugaskan pada order yang sudah diverifikasi dan belum menyelesaikan trip."},409);
+ if(!["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP"].includes(order.status))return json({error:"Kurir hanya dapat ditugaskan pada order yang belum menyelesaikan trip."},409);
  const previous=order.status;
  await env.DB.batch([
-  env.DB.prepare("UPDATE orders SET courier_id=?,status='ON_TRIP',assigned_at=CASE WHEN status IN ('VERIFIED','RESCHEDULE') THEN CURRENT_TIMESTAMP ELSE assigned_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?").bind(courier.id,order.id,previous),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),order.id,user.id,previous,"ON_TRIP",previous==="ON_TRIP"?"Kurir diganti: "+courier.id:"Kurir ditugaskan: "+courier.id),
+  env.DB.prepare("UPDATE orders SET courier_id=?,status='ON_TRIP',assigned_at=CASE WHEN status IN ('NEW_ORDER','VERIFIED','RESCHEDULE') THEN CURRENT_TIMESTAMP ELSE assigned_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?").bind(courier.id,order.id,previous),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),order.id,user.id,previous,"ON_TRIP",previous==="ON_TRIP"?"Kurir diganti ke "+courier.name:previous==="NEW_ORDER"?"Order dikonfirmasi, kurir ditugaskan: "+courier.name:"Kurir ditugaskan: "+courier.name),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,previous==="ON_TRIP"?"COURIER_REASSIGNED":"COURIER_ASSIGNED","ORDER",order.id,courier.id)
  ]);
  return json({ok:true,status:"ON_TRIP"});
@@ -402,7 +405,7 @@ if(p==="/api/admin/pricing"&&r.method==="POST"){
  ]);
  return json({ok:true,id},201);
 }
-if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
+if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
 if(p==="/api/orders"&&r.method==="POST"){
  if(user.role!=="CUSTOMER"&&user.role!=="ADMIN")return json({error:"Hanya customer yang dapat membuat order"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];
@@ -470,12 +473,14 @@ if(m&&r.method==="PATCH"){
  const old=await env.DB.prepare("SELECT status FROM orders WHERE id=?").bind(m[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
  if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order final tidak dapat diubah lagi."},409);
- const transitions={NEW_ORDER:["VERIFIED","RESCHEDULE","CANCEL"],VERIFIED:["RESCHEDULE","CANCEL"],RESCHEDULE:["VERIFIED","CANCEL"]};
- if(!(transitions[old.status]||[]).includes(b?.status))return json({error:"Alur status tidak valid. Order hanya dapat diverifikasi, dijadwalkan ulang, atau dibatalkan pada tahap ini."},409);
+ const transitions={NEW_ORDER:["VERIFIED","CANCEL"],VERIFIED:["CANCEL"],RESCHEDULE:["VERIFIED","CANCEL"],ON_TRIP:["CANCEL"]};
+ if(!(transitions[old.status]||[]).includes(b?.status))return json({error:"Perubahan status ini tidak diizinkan pada tahap sekarang."},409);
+ const why=alasan(b)||(typeof b?.note==="string"?b.note.trim().slice(0,300):"");
+ if(b.status==="CANCEL"&&why.length<3)return json({error:"Tulis alasan pembatalan (minimal 3 karakter)."},400);
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP,cancelled_at=CASE WHEN ?='CANCEL' THEN CURRENT_TIMESTAMP ELSE cancelled_at END WHERE id=?").bind(b.status,b.status,m[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),m[1],user.id,old.status,b.status,typeof b.note==="string"?b.note.slice(0,500):null),
-  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"ORDER_STATUS_CHANGED","ORDER",m[1],old.status+" -> "+b.status)
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),m[1],user.id,old.status,b.status,b.status==="CANCEL"?"Dibatalkan · Alasan: "+why:(why||"Order dikonfirmasi")),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"ORDER_STATUS_CHANGED","ORDER",m[1],old.status+" -> "+b.status+(why?" · "+why:""))
  ]);
  return json({ok:true});
 }

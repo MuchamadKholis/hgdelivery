@@ -104,6 +104,26 @@ async function cariLokal(env, user, q) {
   return urutkanUnik(out).slice(0, 5);
 }
 
+/* ------------------------------ batas kuota ------------------------------ */
+
+// Batas pencarian ke penyedia luar per hari. Hasil dari cache & data lokal tidak dihitung.
+const BATAS_HARIAN = { ADMIN: 1000, COURIER: 200, CUSTOMER: 150 };
+const BATAS_GEOAPIFY_GLOBAL = 2700;   // Geoapify Free: 3.000 kredit/hari, sisakan cadangan
+
+// Mengembalikan { boleh, pakaiGeoapify }. Kalau tabel belum dibuat (migrasi belum jalan), tidak memblokir.
+async function cekKuota(env, user) {
+  const hari = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // tanggal WIB
+  const sql = "INSERT INTO geocode_usage(user_id,day,count) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET count=count+1 RETURNING count";
+  try {
+    const [a, b] = await env.DB.batch([env.DB.prepare(sql).bind(user.id, hari), env.DB.prepare(sql).bind("_semua", hari)]);
+    const punyaUser = Number(a.results?.[0]?.count || 0), semua = Number(b.results?.[0]?.count || 0);
+    return { boleh: punyaUser <= (BATAS_HARIAN[user.role] || 150), pakaiGeoapify: semua <= BATAS_GEOAPIFY_GLOBAL };
+  } catch (e) {
+    console.error("GEOCODE_QUOTA_CHECK_FAILED", String(e));
+    return { boleh: true, pakaiGeoapify: true };
+  }
+}
+
 /* ---------------------------- penyedia peta ---------------------------- */
 
 async function ambil(url, init = {}, ms = 6000) {
@@ -149,10 +169,10 @@ async function nominatim(q) {
   return (Array.isArray(rows) ? rows : []).map(x => hasil(x.name || String(x.display_name).split(",")[0], x.display_name, x.lat, x.lon, "OpenStreetMap"));
 }
 
-async function cariEksternal(env, q, mode) {
+async function cariEksternal(env, q, mode, pakaiGeoapify = true) {
   let rows = [], gagal = 0, dicoba = 0;
   const coba = async fn => { dicoba++; try { return (await fn()).filter(Boolean); } catch (e) { gagal++; console.error("GEOCODE_PROVIDER_FAILED", String(e)); return []; } };
-  if (env.GEOAPIFY_API_KEY) rows = await coba(() => geoapify(env, q, mode));
+  if (env.GEOAPIFY_API_KEY && pakaiGeoapify) rows = await coba(() => geoapify(env, q, mode));
   if (rows.length < (mode === "auto" ? 1 : 2)) {   // saat mengetik: cadangan hanya kalau Geoapify kosong/gagal
     const [a, b] = await Promise.all([coba(() => photon(q)), coba(() => nominatim(q))]);
     rows = rows.concat(a, b);
@@ -190,10 +210,12 @@ export async function geocodeSearch(u, env, user) {
   if (lokal.length >= 5) return json({ status: "ok", results: lokal });
 
   const ext = await denganCache("s:" + mode + ":" + q.toLowerCase(), 604800, async () => {
-    let r = await cariEksternal(env, q, mode);
+    const kuota = await cekKuota(env, user);
+    if (!kuota.boleh) return { rows: [], terbatas: true, jangan_cache: true };
+    let r = await cariEksternal(env, q, mode, kuota.pakaiGeoapify);
     if (!r.rows.length && mode === "full") {
       for (const v of varianSederhana(q)) {
-        const r2 = await cariEksternal(env, v, mode);
+        const r2 = await cariEksternal(env, v, mode, kuota.pakaiGeoapify);
         if (r2.rows.length) { r = { rows: r2.rows.map(x => ({ ...x, approx: true })), semuaGagal: false }; break; }
         r.semuaGagal = r.semuaGagal && r2.semuaGagal;
       }
@@ -203,8 +225,9 @@ export async function geocodeSearch(u, env, user) {
   });
 
   const results = urutkanUnik(lokal.concat(ext.rows || [])).slice(0, 10);
-  const status = results.length ? "ok" : ext.semuaGagal ? "provider_error" : "empty";
-  return json({ status, results, query_used: q !== asli ? q : undefined });
+  const status = results.length ? "ok" : ext.terbatas ? "limit" : ext.semuaGagal ? "provider_error" : "empty";
+  return json({ status, results, query_used: q !== asli ? q : undefined,
+    error: !results.length && ext.terbatas ? "Batas pencarian alamat hari ini sudah tercapai. Geser pin di peta atau tempel link Google Maps." : undefined });
 }
 
 export async function alamatDariTitik(env, lat, lon) {
