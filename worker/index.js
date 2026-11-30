@@ -1,3 +1,4 @@
+import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -108,29 +109,11 @@ if(r.method==="POST"&&p==="/api/auth/register"){
  await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'CUSTOMER_REGISTERED','USER',?,'Pendaftaran customer mandiri')").bind(uid(),id,id).run();
  return json({ok:true,user:{id,name:b.name.trim(),email,phone,role:"CUSTOMER"}},201,{"set-cookie":cookie(token,604800)});
 }
-if(r.method==="POST"&&p==="/api/auth/logout")if(r.method==="POST"&&p==="/api/auth/logout"){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(t)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":cookie("",0)})}
+if(r.method==="POST"&&p==="/api/auth/logout"){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(t)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":cookie("",0)})}
 const user=await userFrom(r,env);if(p==="/api/auth/me"&&r.method==="GET")return user?json({user}):json({error:"Unauthorized"},401);if(!user)return json({error:"Silakan login"},401);if(p==="/api/account/dashboard"&&r.method==="GET"){if(user.role==="COURIER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN courier_share ELSE 0 END),0) total_income FROM orders WHERE courier_id=?").bind(user.id).first();return json({metrics:m})}if(user.role==="CUSTOMER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN total_payment ELSE 0 END),0) total_payment FROM orders WHERE customer_id=?").bind(user.id).first();return json({metrics:m})}return json({error:"Dashboard khusus customer dan kurir"},403)};if(p==="/api/auth/profile"&&r.method==="PATCH"){const b=await body(r),name=String(b?.name||"").trim(),email=String(b?.email||"").trim().toLowerCase(),phone=typeof b?.phone==="string"?b.phone.trim().slice(0,30):"";if(name.length<2||name.length>100||!validEmail(email))return json({error:"Nama atau email tidak valid."},400);try{await env.DB.prepare("UPDATE users SET name=?,email=?,phone=? WHERE id=?").bind(name,email,phone||null,user.id).run()}catch{return json({error:"Email sudah digunakan akun lain."},409)}return json({ok:true,user:{...user,name,email,phone:phone||null}})}
-if(p==="/api/geocode/search"&&r.method==="GET"){
- const q=(u.searchParams.get("q")||"").trim();
- if(q.length<3||q.length>180)return json({error:"Masukkan minimal 3 karakter alamat."},400);
- let results=[];
- try{
-  const photon=new URL("https://photon.komoot.io/api/");
-  photon.search=new URLSearchParams({q,lang:"id",limit:"10",lat:"-6.3000",lon:"106.8000"}).toString();
-  const pr=await fetch(photon.toString(),{headers:{"Accept":"application/geo+json"}});
-  if(pr.ok){const pd=await pr.json().catch(()=>null);results=(pd?.features||[]).map(f=>({lat:String(f.geometry.coordinates[1]),lon:String(f.geometry.coordinates[0]),display_name:[f.properties.name,f.properties.street,f.properties.district,f.properties.city||f.properties.county,f.properties.state,f.properties.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(", "),source:"Photon"}))}
- }catch(e){console.error("PHOTON_GEOCODE_FAILED",String(e))}
- if(!results.length){
-  try{const target=new URL("https://nominatim.openstreetmap.org/search");target.search=new URLSearchParams({format:"jsonv2",addressdetails:"1",limit:"8",countrycodes:"id",accept_language:"id",q}).toString();const nr=await fetch(target.toString(),{headers:{"User-Agent":"HGDelivery/1.0 (address search)","Accept-Language":"id"}});if(nr.ok){const rows=await nr.json().catch(()=>[]);results=(Array.isArray(rows)?rows:[]).map(x=>({...x,source:"Nominatim"}))}else console.error("NOMINATIM_GEOCODE_FAILED",nr.status)}catch(e){console.error("NOMINATIM_GEOCODE_FAILED",String(e))}
- }
- return json({results:results.slice(0,10)});
-}
-if(p==="/api/geocode/reverse"&&r.method==="GET"){
- const lat=Number(u.searchParams.get("lat")),lon=Number(u.searchParams.get("lon"));
- if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return json({error:"Titik koordinat tidak valid."},400);
- try{const target=new URL("https://nominatim.openstreetmap.org/reverse");target.search=new URLSearchParams({format:"jsonv2",lat:String(lat),lon:String(lon),zoom:"18",addressdetails:"1",accept_language:"id"}).toString();const response=await fetch(target.toString(),{headers:{"User-Agent":"HGDelivery/1.0 (reverse address)","Accept-Language":"id"}});if(response.ok){const result=await response.json().catch(()=>null);if(result?.display_name)return json({display_name:result.display_name})}}catch(e){console.error("GEOCODE_REVERSE_FAILED",String(e))}
- return json({display_name:lat.toFixed(6)+", "+lon.toFixed(6)});
-}
+if(p==="/api/geocode/search"&&r.method==="GET")return geocodeSearch(u,env,user);
+if(p==="/api/geocode/reverse"&&r.method==="GET")return geocodeReverse(u,env);
+if(p==="/api/geocode/resolve"&&r.method==="GET")return geocodeResolve(u,env,user);
 if(r.method==="POST"&&p==="/api/route/estimate"){
  if(user.role!=="ADMIN"&&user.role!=="CUSTOMER")return json({error:"Fitur estimasi hanya untuk admin dan customer"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];

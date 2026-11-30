@@ -1,19 +1,367 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#153b2d"><meta name="description" content="Platform operasional HGRide dan HGSend Healthy Go"><title>HGDelivery — Logistics & Mobility Cloud</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css?v=20261128b"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"></head><body><header class="top"><div class="brand"><span class="mark">HG</span><div><b>HGDelivery</b><small>HG Ride · HG Send</small></div></div><div id="userbar"></div></header><main class="wrap"><section id="login" class="panel narrow"><p class="eyebrow">OPERASIONAL DELIVERY</p><h1>Masuk ke HGDelivery</h1><p class="muted">Gunakan akun yang terdaftar.</p><form id="loginForm"><label>Email<input name="email" type="text" required autocomplete="username" placeholder="Email atau No. HP"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button class="primary">Masuk</button><p id="loginError" class="error"></p></form><details class="setup"><summary>Belum punya akun? Daftar Customer</summary><form id="registerForm"><label>Nama lengkap<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>No. WhatsApp / HP<input name="phone" type="tel" maxlength="30" autocomplete="tel"></label><label>Password (minimal 12 karakter)<input name="password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label><button class="secondary" type="submit">Daftar Customer</button><p id="registerMessage" class="muted" role="status"></p></form></details></section><section id="app" hidden><div class="welcome"><div><p class="eyebrow">DASHBOARD</p><h1>Halo, <span id="welcomeName">-</span></h1><p class="muted">Kelola perjalanan dan pengiriman dalam satu tempat.</p></div><button id="logout" class="ghost">Sign Out</button></div><nav class="tabs app-nav" aria-label="Menu utama"><button class="tab active" data-tab="dashboard"><span>⌂</span>Dashboard</button><button class="tab" data-tab="new"><span>＋</span>New Order</button><button class="tab" data-tab="orders"><span>▤</span>Orders</button><button class="tab admin-only" data-tab="users" hidden><span>♙</span>Users</button><button class="tab" data-tab="account"><span>⚿</span>Account</button><button class="tab admin-only" data-tab="pricing" hidden><span>⚙</span>Settings</button></nav><section id="dashboard" class="panel"><section id="dashboardMetrics" class="metrics admin-only" hidden aria-label="Ringkasan operasional"></section><section id="roleDashboard" class="metrics" aria-label="Ringkasan akun"></section><div id="dashboardSummary" class="metrics admin-only" hidden></div><div id="roleHistory" class="role-history"></div></section><section id="new" class="panel" hidden><h2>New Order</h2><p class="muted">Cari alamat, pilih hasil, atau geser pin ke titik yang tepat.</p><form id="orderForm">
-<div class="booking-layout">
-<div class="booking-map">
-<div class="formgrid"><label>Jenis layanan<select name="type" id="serviceTypeInput"><option value="RIDE">HG Ride</option><option value="SEND">HG Send</option></select></label><label id="vehicleGroup">Jenis Kendaraan<select name="vehicle" id="vehicleTypeInput"><option value="Motor">Motor (Rp 1.500/km)</option><option value="Mobil">Mobil (Rp 3.500/km)</option></select></label></div>
-<div class="location-block"><div class="location-heading"><span class="number">1</span><b>Lokasi jemput</b></div><div class="location-toolbar"><label>Preset lokasi<select id="pickupPreset"><option value="">Pilih lokasi tersimpan…</option></select></label><button type="button" class="ghost gps-button" data-gps="pickup">◎ GPS</button></div><div class="searchline"><input id="pickupSearch" placeholder="Cari alamat, gedung, atau tempat..."><button type="button" class="secondary" data-search="pickup">Cari</button></div><div id="pickupResults" class="results"></div><input name="pickup_label" id="pickupLabel" placeholder="Alamat jemput" required><input type="hidden" name="pickup_lat" id="pickupLat"><input type="hidden" name="pickup_lng" id="pickupLng"></div>
-<div class="location-block"><div class="location-heading"><span class="number">2</span><b>Lokasi tujuan</b></div><div class="location-toolbar"><label>Preset lokasi<select id="destinationPreset"><option value="">Pilih lokasi tersimpan…</option></select></label><button type="button" class="ghost gps-button" data-gps="destination">◎ GPS</button></div><div class="searchline"><input id="destinationSearch" placeholder="Cari alamat, gedung, atau tempat..."><button type="button" class="secondary" data-search="destination">Cari</button></div><div id="destinationResults" class="results"></div><input name="destination_label" id="destinationLabel" placeholder="Alamat tujuan" required><input type="hidden" name="destination_lat" id="destinationLat"><input type="hidden" name="destination_lng" id="destinationLng"></div>
-<div class="map-tools"><button type="button" class="secondary active" data-pin-target="pickup">Fokus pin jemput</button><button type="button" class="secondary" data-pin-target="destination">Fokus pin tujuan</button></div><div id="map" class="map"><button type="button" id="mapFullscreen" class="map-fullscreen-button" aria-label="Fullscreen map" title="Fullscreen map">⛶</button></div><p id="routeEstimate" class="muted" aria-live="polite">Pilih lokasi jemput dan tujuan untuk menghitung jarak.</p>
-</div>
-<div class="booking-details">
-<p class="muted">Branch: Healthy Go</p>
-<div id="fareBanner" class="fare-banner"><div class="section-head"><b id="fareServiceLabel">TARIF HG RIDE</b><b id="fareRateLabel">Rp 1.500 / km</b></div><div class="formgrid"><div><small>Total Pembayaran Customer</small><h2 id="fareTotalDisplay">Rp 0</h2></div><div><small>Jarak Rute</small><h2 id="fareDistanceDisplay">0.0 km</h2></div></div><div id="fareSplitRow" class="fare-split" hidden><span>Kurir: <b id="fareCourierSplit">Rp 0</b></span><span>Perusahaan: <b id="fareCompanySplit">Rp 0</b></span></div></div>
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f2e24">
+  <meta name="description" content="Platform operasional HG Ride dan HG Send Healthy Go">
+  <title>HGDelivery — HG Ride & HG Send</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/styles.css?v=20261130">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand">
+        <span class="mark">HG</span>
+        <div><b>HGDelivery</b><small>HG Ride · HG Send</small></div>
+      </div>
+      <div class="top-actions">
+        <span id="userbar" class="role-chip"></span>
+        <button id="logout" class="ghost compact" type="button" hidden>Keluar</button>
+      </div>
+    </div>
+  </header>
 
-<div class="formgrid"><label><span id="customerNameLabel">Nama Pemesan / Penumpang *</span><input name="customer_name" id="customerNameInput" required><small>Default sesuai akun, dapat diubah jika memesankan orang lain.</small></label><label>No. WhatsApp / Telp *<input name="customer_phone" id="customerPhoneInput" type="tel" required placeholder="0812xxxxxxxx"></label></div>
-<div class="formgrid"><label>Email<input name="customer_email" id="customerEmailInput" type="email"></label><label>Tanggal & Jam Penjemputan *<input name="pickup_datetime" id="pickupDateTimeInput" type="datetime-local" required></label></div>
-<div id="rideFields"><label>Jumlah Penumpang *<select name="passenger_count"><option value="1">1 Penumpang</option><option value="2">2 Penumpang</option><option value="3">3 Penumpang</option><option value="4">4 Penumpang</option></select></label></div>
-<div id="sendFields" hidden><div class="formgrid"><label>Jenis Barang *<input name="item_type" required placeholder="Contoh: Makanan, Dokumen, Paket"></label><label>Berat Barang (Kg)<input name="item_weight_kg" type="number" min="0" step="0.1" placeholder="Contoh: 2"></label></div><div class="formgrid"><label>Nama Penerima *<input name="recipient_name" required placeholder="Nama lengkap penerima"></label><label>No. Telp Penerima *<input name="recipient_phone" type="tel" required placeholder="0812xxxxxxxx"></label></div><label>Pilihan Layanan Pengiriman<select name="delivery_speed"><option value="SAME_DAY">Same Day</option><option value="KILAT">Kilat / Instan</option></select></label></div>
-<div class="formgrid"><label>Metode Pembayaran *<select name="payment_method"><option value="Individual">Individual (Cash / Transfer)</option><option value="Perusahaan (Perjalanan Dinas / Reimburse)">Perusahaan (Perjalanan Dinas / Reimburse)</option></select></label><label>Catatan / Keperluan<input name="notes" placeholder="Patokan lokasi atau keperluan perjalanan"></label></div>
-<button class="primary">Place Order</button><p id="orderMessage" class="muted"></p>
-</div></div></form></section><section id="pricing" class="panel" hidden><div class="settings-tabs"><button type="button" class="secondary active" data-settings-tab="pricing">Pricing</button><button type="button" class="secondary" data-settings-tab="presets">Preset Locations</button></div><div id="settingsPricing"><div class="section-head"><div><h2>Pricing Settings</h2><p class="muted">Atur tarif per kilometer dan harga minimum setiap layanan.</p></div><div class="user-toolbar"><button id="addPricingButton" class="primary compact" type="button">+ Add</button><button id="refreshPricing" class="secondary" type="button">Refresh</button></div></div><form id="pricingForm" hidden><label>Jenis layanan<select name="service_type"><option value="RIDE_MOTOR">HG Ride Motor</option><option value="RIDE_CAR">HG Ride Mobil</option><option value="SEND">HG Send</option></select></label><div class="formgrid"><label>Tarif customer per kilometer (Rp)<input name="rate_per_km" type="number" min="0" max="10000000" step="100" required></label><label>Tarif kurir per kilometer (Rp)<input name="courier_rate_per_km" type="number" min="0" max="10000000" step="100" required></label><label>Harga minimum customer (Rp)<input name="minimum_price" type="number" min="0" max="100000000" step="500" required></label></div><button class="primary" type="submit">Save Pricing</button><p id="pricingMessage" class="muted" role="status"></p></form><div id="pricingList"></div></div><div id="settingsPresets" hidden><div class="section-head"><div><h2>Preset Locations</h2><p class="muted">Simpan alamat favorit yang dapat dipilih saat membuat order.</p></div><div class="user-toolbar"><label class="csv-upload-label">Upload CSV<input id="presetCsvFile" type="file" accept=".csv,text/csv" hidden></label><button id="addPresetButton" class="primary compact" type="button">+ Add</button><button id="refreshPresets" class="secondary" type="button">Refresh</button></div></div><p class="muted preset-csv-help">Format CSV: name,address,lat,lng. Unduh contoh <a href="/preset-locations-template.csv" download>template CSV</a>.</p><form id="presetForm" hidden><div class="formgrid"><label>Nama lokasi<input name="name" required maxlength="80" placeholder="Contoh: Kantor Healthy Go"></label><label>Alamat<input name="address" required maxlength="300" placeholder="Alamat lengkap"></label></div><div class="formgrid"><label>Latitude<input name="lat" type="number" min="-90" max="90" step="any" required></label><label>Longitude<input name="lng" type="number" min="-180" max="180" step="any" required></label></div><button class="primary" type="submit">Tambah Lokasi</button><p id="presetMessage" class="muted" role="status"></p></form><div id="presetList"></div></div></section><section id="users" class="panel" hidden><div class="section-head"><div><h2>User Management</h2><p class="muted">Kelola akun admin, kurir, dan customer.</p></div><div class="user-toolbar"><button id="addUserButton" class="primary compact" type="button">+ Add User</button><button id="refreshUsers" class="secondary" type="button">Refresh</button></div></div><div class="user-role-tabs"><button type="button" class="user-role-tab active" data-role="ADMIN">Admin</button><button type="button" class="user-role-tab" data-role="COURIER">Courier</button><button type="button" class="user-role-tab" data-role="CUSTOMER">Customer</button></div><form id="userForm" class="user-create-form" hidden><div class="section-head"><h3 id="userFormTitle">Add Admin</h3><button id="cancelUserForm" class="ghost" type="button">Cancel</button></div><input id="userRoleInput" type="hidden" name="role" value="ADMIN"><div class="formgrid"><label>Nama<input name="name" required minlength="2" maxlength="100"></label><label>Email<input name="email" type="email" required maxlength="254"></label></div><label>Nomor telepon<input name="phone" maxlength="30"></label><label>Password awal (minimal 12 karakter)<input name="password" type="password" minlength="12" maxlength="1024" required autocomplete="new-password"></label><button id="createUserButton" class="primary" type="submit">Create User</button><p id="userMessage" class="muted" role="status"></p></form><div id="userList"></div></section><section id="orders" class="panel" hidden><div class="section-head"><div><h2>Order Management</h2><p class="muted">Pantau status pesanan dan tindak lanjuti order.</p></div><button id="refresh" class="secondary">Refresh</button></div><div class="admin-order-views admin-only" hidden><button type="button" class="secondary active" data-order-view="ACTIVE">Active Order</button><button type="button" class="secondary" data-order-view="HISTORY">History</button><button type="button" class="secondary" data-order-view="ALL">All Orders</button></div><div class="formgrid order-filters"><label>Mulai tanggal<input id="filterDateFrom" type="date"></label><label>Sampai tanggal<input id="filterDateTo" type="date"></label><label>All Services<select id="filterService"><option value="ALL">Semua Layanan</option><option value="RIDE">HG Ride</option><option value="SEND">HG Send</option></select></label><label>All Status<select id="filterStatus"><option value="ALL">Semua Status</option><option value="NEW_ORDER">New Order</option><option value="VERIFIED">Verified</option><option value="PROCESS">Process</option><option value="ON_TRIP">On Trip</option><option value="TRIP_COMPLETED">Trip Completed</option><option value="PENDING_PAYMENT">Pending Payment</option><option value="SUCCESS">Success</option><option value="RESCHEDULE">Reschedule</option><option value="CANCEL">Cancel</option></select></label></div><div class="export-tools admin-only" hidden><button id="exportOrders" class="secondary" type="button">Export Orders</button><span id="exportMessage" class="muted" role="status"></span></div><div id="orderList"></div><div id="orderPagination" class="pagination"></div></section><section id="account" class="panel" hidden><h2>Account</h2><form id="selfProfileForm"><div class="formgrid"><label>Nama lengkap<input name="name" id="profileName" required minlength="2" maxlength="100"></label><label>Nomor telepon<input name="phone" id="profilePhone" maxlength="30"></label></div><label>Email<input name="email" id="profileEmail" type="email" required maxlength="254"></label><button class="primary">Save Profile</button><p id="selfProfileMessage" class="muted" role="status"></p></form><hr><h3>Account Security</h3><form id="selfPasswordForm"><label>Password saat ini<input name="current_password" type="password" required autocomplete="current-password"></label><div class="formgrid"><label>Password baru<input name="new_password" type="password" minlength="12" required autocomplete="new-password"></label><label>Ulangi password baru<input name="confirm_password" type="password" minlength="12" required autocomplete="new-password"></label></div><button class="primary">Change Password</button><p id="selfPasswordMessage" class="muted" role="status"></p></form></section></section></main><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="/app.js"></script></body></html>
+  <main class="wrap">
+    <!-- ============ LOGIN ============ -->
+    <section id="login" class="auth">
+      <div class="auth-hero">
+        <p class="eyebrow">OPERASIONAL DELIVERY</p>
+        <h1>Antar jemput & kirim barang, argo langsung terhitung.</h1>
+        <ul class="hero-points">
+          <li><span>◎</span>Jarak dihitung otomatis dari rute jalan</li>
+          <li><span>⇄</span>Pantau status order sampai selesai</li>
+          <li><span>✓</span>Bukti pembayaran tersimpan rapi</li>
+        </ul>
+      </div>
+      <div class="panel auth-card">
+        <h2>Masuk ke HGDelivery</h2>
+        <p class="muted">Gunakan akun yang sudah terdaftar.</p>
+        <form id="loginForm">
+          <label>Email atau No. HP<input name="email" type="text" required autocomplete="username" placeholder="nama@email.com / 0812…"></label>
+          <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+          <button class="primary block">Masuk</button>
+          <p id="loginError" class="error" role="alert"></p>
+        </form>
+        <details class="setup">
+          <summary>Belum punya akun? Daftar sebagai customer</summary>
+          <form id="registerForm">
+            <label>Nama lengkap<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
+            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+            <label>No. WhatsApp / HP<input name="phone" type="tel" maxlength="30" autocomplete="tel"></label>
+            <label>Password <small>(minimal 12 karakter)</small><input name="password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label>
+            <button class="secondary block" type="submit">Daftar Customer</button>
+            <p id="registerMessage" class="muted" role="status"></p>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============ APP ============ -->
+    <section id="app" hidden>
+      <div class="welcome">
+        <div>
+          <p class="eyebrow" id="welcomeDate">DASHBOARD</p>
+          <h1>Halo, <span id="welcomeName">-</span></h1>
+        </div>
+      </div>
+
+      <nav class="tabs app-nav" aria-label="Menu utama">
+        <button class="tab active" data-tab="dashboard"><span aria-hidden="true">⌂</span>Dashboard</button>
+        <button class="tab" data-tab="new"><span aria-hidden="true">＋</span>Order Baru</button>
+        <button class="tab" data-tab="orders"><span aria-hidden="true">▤</span>Orders</button>
+        <button class="tab admin-only" data-tab="users" hidden><span aria-hidden="true">♙</span>Users</button>
+        <button class="tab" data-tab="account"><span aria-hidden="true">◉</span>Akun</button>
+        <button class="tab admin-only" data-tab="pricing" hidden><span aria-hidden="true">⚙</span>Settings</button>
+      </nav>
+
+      <!-- Dashboard -->
+      <section id="dashboard" class="view">
+        <section id="dashboardMetrics" class="metrics admin-only" hidden aria-label="Ringkasan operasional"></section>
+        <section id="roleDashboard" class="metrics" aria-label="Ringkasan akun"></section>
+        <div id="dashboardSummary" class="metrics admin-only" hidden></div>
+        <div id="roleHistory" class="panel role-history"></div>
+      </section>
+
+      <!-- Order baru -->
+      <section id="new" class="view" hidden>
+        <form id="orderForm">
+          <div class="booking-layout">
+            <div class="panel booking-map">
+              <div class="panel-head">
+                <h2>Order Baru</h2>
+                <select name="type" id="serviceTypeInput" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                  <option value="RIDE">HG Ride</option><option value="SEND">HG Send</option>
+                </select>
+                <div class="segmented" role="radiogroup" aria-label="Jenis layanan">
+                  <button type="button" class="active" data-service="RIDE" role="radio" aria-checked="true">🛵 HG Ride</button>
+                  <button type="button" data-service="SEND" role="radio" aria-checked="false">📦 HG Send</button>
+                </div>
+              </div>
+
+              <label id="vehicleGroup">Jenis kendaraan
+                <select name="vehicle" id="vehicleTypeInput">
+                  <option value="Motor">Motor</option><option value="Mobil">Mobil</option>
+                </select>
+              </label>
+
+              <div class="route-box">
+                <div class="location-block" data-loc="pickup">
+                  <div class="location-heading">
+                    <span class="pin pin-a">A</span><b>Lokasi jemput</b>
+                    <button type="button" class="link-btn" data-gps="pickup">◎ Lokasi saya</button>
+                  </div>
+                  <div class="search-box">
+                    <input id="pickupSearch" type="search" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="pickupResults" aria-autocomplete="list"
+                           placeholder="Cari alamat / tempat, atau tempel link Google Maps">
+                    <button type="button" class="search-btn" data-search="pickup" aria-label="Cari lokasi jemput"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+                    <div id="pickupResults" class="results" role="listbox" hidden></div>
+                  </div>
+                  <select id="pickupPreset" class="preset-select" aria-label="Lokasi tersimpan untuk jemput"><option value="">★ Lokasi tersimpan…</option></select>
+                  <label class="addr-label">Alamat lengkap & patokan
+                    <input name="pickup_label" id="pickupLabel" required placeholder="Pilih dari hasil pencarian atau ketuk peta">
+                  </label>
+                  <input type="hidden" name="pickup_lat" id="pickupLat">
+                  <input type="hidden" name="pickup_lng" id="pickupLng">
+                </div>
+
+                <button type="button" id="swapLocations" class="swap-btn" aria-label="Tukar lokasi jemput dan tujuan" title="Tukar">⇅ Tukar</button>
+
+                <div class="location-block" data-loc="destination">
+                  <div class="location-heading">
+                    <span class="pin pin-b">B</span><b>Lokasi tujuan</b>
+                    <button type="button" class="link-btn" data-gps="destination">◎ Lokasi saya</button>
+                  </div>
+                  <div class="search-box">
+                    <input id="destinationSearch" type="search" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="destinationResults" aria-autocomplete="list"
+                           placeholder="Cari alamat / tempat, atau tempel link Google Maps">
+                    <button type="button" class="search-btn" data-search="destination" aria-label="Cari lokasi tujuan"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+                    <div id="destinationResults" class="results" role="listbox" hidden></div>
+                  </div>
+                  <select id="destinationPreset" class="preset-select" aria-label="Lokasi tersimpan untuk tujuan"><option value="">★ Lokasi tersimpan…</option></select>
+                  <label class="addr-label">Alamat lengkap & patokan
+                    <input name="destination_label" id="destinationLabel" required placeholder="Pilih dari hasil pencarian atau ketuk peta">
+                  </label>
+                  <input type="hidden" name="destination_lat" id="destinationLat">
+                  <input type="hidden" name="destination_lng" id="destinationLng">
+                </div>
+              </div>
+
+              <div class="map-tools">
+                <span class="muted">Ketuk peta untuk pindahkan titik</span>
+                <div class="segmented small">
+                  <button type="button" class="active" data-pin-target="pickup">A Jemput</button>
+                  <button type="button" data-pin-target="destination">B Tujuan</button>
+                </div>
+              </div>
+              <div id="map" class="map">
+                <button type="button" id="mapFullscreen" class="map-fullscreen-button" aria-label="Perbesar peta" title="Perbesar peta">⛶</button>
+              </div>
+              <p id="routeEstimate" class="route-note" aria-live="polite">Pilih lokasi jemput dan tujuan untuk menghitung jarak.</p>
+              <p class="attribution">Pencarian alamat: <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Powered by Geoapify</a> · Peta © OpenStreetMap</p>
+            </div>
+
+            <div class="booking-details">
+              <div id="fareBanner" class="fare-card">
+                <div class="fare-top"><span id="fareServiceLabel">TARIF HG RIDE</span><span id="fareRateLabel">Rp 1.500 / km</span></div>
+                <div class="fare-main">
+                  <div><small>Estimasi argo</small><strong id="fareTotalDisplay">Rp 0</strong></div>
+                  <div class="fare-km"><small>Jarak rute</small><b id="fareDistanceDisplay">0.0 km</b></div>
+                </div>
+                <div id="fareSplitRow" class="fare-split" hidden><span>Kurir <b id="fareCourierSplit">Rp 0</b></span><span>Perusahaan <b id="fareCompanySplit">Rp 0</b></span></div>
+              </div>
+
+              <div class="panel">
+                <h3>Data pemesan</h3>
+                <div class="formgrid">
+                  <label><span id="customerNameLabel">Nama Pemesan / Penumpang *</span>
+                    <input name="customer_name" id="customerNameInput" required>
+                  </label>
+                  <label>No. WhatsApp / Telp *<input name="customer_phone" id="customerPhoneInput" type="tel" required placeholder="0812xxxxxxxx"></label>
+                </div>
+                <div class="formgrid">
+                  <label>Email<input name="customer_email" id="customerEmailInput" type="email"></label>
+                  <label>Tanggal & jam jemput *<input name="pickup_datetime" id="pickupDateTimeInput" type="datetime-local" required></label>
+                </div>
+                <div id="rideFields">
+                  <label>Jumlah penumpang *
+                    <select name="passenger_count"><option value="1">1 penumpang</option><option value="2">2 penumpang</option><option value="3">3 penumpang</option><option value="4">4 penumpang</option></select>
+                  </label>
+                </div>
+                <div id="sendFields" hidden>
+                  <div class="formgrid">
+                    <label>Jenis barang *<input name="item_type" required placeholder="Makanan, Dokumen, Paket…"></label>
+                    <label>Berat barang (kg)<input name="item_weight_kg" type="number" min="0" step="0.1" placeholder="2"></label>
+                  </div>
+                  <div class="formgrid">
+                    <label>Nama penerima *<input name="recipient_name" required></label>
+                    <label>No. telp penerima *<input name="recipient_phone" type="tel" required placeholder="0812xxxxxxxx"></label>
+                  </div>
+                  <label>Pilihan layanan
+                    <select name="delivery_speed"><option value="SAME_DAY">Same Day</option><option value="KILAT">Kilat / Instan</option></select>
+                  </label>
+                </div>
+                <div class="formgrid">
+                  <label>Metode pembayaran *
+                    <select name="payment_method"><option value="Individual">Individual (Cash / Transfer)</option><option value="Perusahaan (Perjalanan Dinas / Reimburse)">Perusahaan (Perjalanan Dinas / Reimburse)</option></select>
+                  </label>
+                  <label>Catatan / keperluan<input name="notes" placeholder="Patokan lokasi atau keperluan"></label>
+                </div>
+                <button class="primary block" id="placeOrderButton">Pesan Sekarang</button>
+                <p id="orderMessage" class="form-message" role="status"></p>
+              </div>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- Settings -->
+      <section id="pricing" class="view" hidden>
+        <div class="segmented settings-tabs">
+          <button type="button" class="active" data-settings-tab="pricing">Tarif</button>
+          <button type="button" data-settings-tab="presets">Lokasi Tersimpan</button>
+        </div>
+        <div id="settingsPricing" class="panel">
+          <div class="section-head">
+            <div><h2>Pengaturan Tarif</h2><p class="muted">Tarif per kilometer dan harga minimum setiap layanan.</p></div>
+            <div class="user-toolbar">
+              <button id="addPricingButton" class="primary compact" type="button">+ Tambah</button>
+              <button id="refreshPricing" class="secondary compact" type="button">↻ Refresh</button>
+            </div>
+          </div>
+          <form id="pricingForm" class="inline-form" hidden>
+            <label>Jenis layanan<select name="service_type"><option value="RIDE_MOTOR">HG Ride Motor</option><option value="RIDE_CAR">HG Ride Mobil</option><option value="SEND">HG Send</option></select></label>
+            <div class="formgrid three">
+              <label>Tarif customer / km (Rp)<input name="rate_per_km" type="number" min="0" max="10000000" step="100" required></label>
+              <label>Tarif kurir / km (Rp)<input name="courier_rate_per_km" type="number" min="0" max="10000000" step="100" required></label>
+              <label>Harga minimum (Rp)<input name="minimum_price" type="number" min="0" max="100000000" step="500" required></label>
+            </div>
+            <button class="primary" type="submit">Simpan Tarif</button>
+            <p id="pricingMessage" class="muted" role="status"></p>
+          </form>
+          <div id="pricingList" class="card-list"></div>
+        </div>
+        <div id="settingsPresets" class="panel" hidden>
+          <div class="section-head">
+            <div><h2>Lokasi Tersimpan</h2><p class="muted">Muncul paling atas saat customer mencari alamat.</p></div>
+            <div class="user-toolbar">
+              <label class="secondary compact csv-upload-label">⇪ Upload CSV<input id="presetCsvFile" type="file" accept=".csv,text/csv" hidden></label>
+              <button id="addPresetButton" class="primary compact" type="button">+ Tambah</button>
+              <button id="refreshPresets" class="secondary compact" type="button">↻ Refresh</button>
+            </div>
+          </div>
+          <p class="muted preset-csv-help">Format CSV: name,address,lat,lng. Unduh <a href="/preset-locations-template.csv" download>template CSV</a>.</p>
+          <form id="presetForm" class="inline-form" hidden>
+            <div class="formgrid">
+              <label>Nama lokasi<input name="name" required maxlength="80" placeholder="Kantor Healthy Go"></label>
+              <label>Alamat<input name="address" required maxlength="300"></label>
+            </div>
+            <div class="formgrid">
+              <label>Latitude<input name="lat" type="number" min="-90" max="90" step="any" required></label>
+              <label>Longitude<input name="lng" type="number" min="-180" max="180" step="any" required></label>
+            </div>
+            <button class="primary" type="submit">Tambah Lokasi</button>
+            <p id="presetMessage" class="muted" role="status"></p>
+          </form>
+          <div id="presetList" class="card-list"></div>
+        </div>
+      </section>
+
+      <!-- Users -->
+      <section id="users" class="view panel" hidden>
+        <div class="section-head">
+          <div><h2>Manajemen User</h2><p class="muted">Kelola akun admin, kurir, dan customer.</p></div>
+          <div class="user-toolbar">
+            <button id="addUserButton" class="primary compact" type="button">+ Tambah User</button>
+            <button id="refreshUsers" class="secondary compact" type="button">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="segmented user-role-tabs">
+          <button type="button" class="user-role-tab active" data-role="ADMIN">Admin</button>
+          <button type="button" class="user-role-tab" data-role="COURIER">Kurir</button>
+          <button type="button" class="user-role-tab" data-role="CUSTOMER">Customer</button>
+        </div>
+        <form id="userForm" class="inline-form user-create-form" hidden>
+          <div class="section-head">
+            <h3 id="userFormTitle">Add Admin</h3>
+            <button id="cancelUserForm" class="ghost compact" type="button">Batal</button>
+          </div>
+          <input id="userRoleInput" type="hidden" name="role" value="ADMIN">
+          <div class="formgrid">
+            <label>Nama<input name="name" required minlength="2" maxlength="100"></label>
+            <label>Email<input name="email" type="email" required maxlength="254"></label>
+          </div>
+          <div class="formgrid">
+            <label>Nomor telepon<input name="phone" maxlength="30"></label>
+            <label>Password awal <small>(min. 12 karakter)</small><input name="password" type="password" minlength="12" maxlength="1024" required autocomplete="new-password"></label>
+          </div>
+          <button id="createUserButton" class="primary" type="submit">Create User</button>
+          <p id="userMessage" class="muted" role="status"></p>
+        </form>
+        <div id="userList"></div>
+      </section>
+
+      <!-- Orders -->
+      <section id="orders" class="view" hidden>
+        <div class="panel">
+          <div class="section-head">
+            <div><h2>Orders</h2><p class="muted">Pantau status pesanan dan tindak lanjuti order.</p></div>
+            <button id="refresh" class="secondary compact" type="button">↻ Refresh</button>
+          </div>
+          <div class="segmented admin-order-views admin-only" hidden>
+            <button type="button" class="active" data-order-view="ACTIVE">Aktif</button>
+            <button type="button" data-order-view="HISTORY">Riwayat</button>
+            <button type="button" data-order-view="ALL">Semua</button>
+          </div>
+          <div class="order-filters">
+            <label>Dari tanggal<input id="filterDateFrom" type="date"></label>
+            <label>Sampai tanggal<input id="filterDateTo" type="date"></label>
+            <label>Layanan<select id="filterService"><option value="ALL">Semua layanan</option><option value="RIDE">HG Ride</option><option value="SEND">HG Send</option></select></label>
+            <label>Status<select id="filterStatus"><option value="ALL">Semua status</option><option value="NEW_ORDER">New Order</option><option value="VERIFIED">Verified</option><option value="PROCESS">Process</option><option value="ON_TRIP">On Trip</option><option value="TRIP_COMPLETED">Trip Completed</option><option value="PENDING_PAYMENT">Pending Payment</option><option value="SUCCESS">Success</option><option value="RESCHEDULE">Reschedule</option><option value="CANCEL">Cancel</option></select></label>
+          </div>
+          <div class="export-tools admin-only" hidden>
+            <button id="exportOrders" class="secondary compact" type="button">⇩ Export CSV</button><span id="exportMessage" class="muted" role="status"></span>
+          </div>
+        </div>
+        <div id="orderList"></div>
+        <div id="orderPagination" class="pagination"></div>
+      </section>
+
+      <!-- Account -->
+      <section id="account" class="view" hidden>
+        <div class="panel">
+          <h2>Profil</h2>
+          <form id="selfProfileForm">
+            <div class="formgrid">
+              <label>Nama lengkap<input name="name" id="profileName" required minlength="2" maxlength="100"></label>
+              <label>Nomor telepon<input name="phone" id="profilePhone" maxlength="30"></label>
+            </div>
+            <label>Email<input name="email" id="profileEmail" type="email" required maxlength="254"></label>
+            <button class="primary">Simpan Profil</button>
+            <p id="selfProfileMessage" class="muted" role="status"></p>
+          </form>
+        </div>
+        <div class="panel">
+          <h2>Keamanan Akun</h2>
+          <form id="selfPasswordForm">
+            <label>Password saat ini<input name="current_password" type="password" required autocomplete="current-password"></label>
+            <div class="formgrid">
+              <label>Password baru<input name="new_password" type="password" minlength="12" required autocomplete="new-password"></label>
+              <label>Ulangi password baru<input name="confirm_password" type="password" minlength="12" required autocomplete="new-password"></label>
+            </div>
+            <button class="primary">Ganti Password</button>
+            <p id="selfPasswordMessage" class="muted" role="status"></p>
+          </form>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/app.js?v=20261130"></script>
+</body>
+</html>

@@ -52,6 +52,20 @@ wrangler.cmd secret put OPENROUTESERVICE_API_KEY
 
 The current integration uses the `driving-car` profile for road routing. It is an estimate, not a motorcycle-specific route, and it does not calculate or finalize order fares. Do not use the estimate as a final customer charge without operational validation. The app displays OpenRouteService/OpenStreetMap attribution. API keys must never be placed in frontend code.
 
+## 5a. Pencarian alamat dengan Geoapify (disarankan)
+
+Pencarian alamat memakai urutan: lokasi tersimpan (preset) dan riwayat order → Geoapify → Photon/Nominatim sebagai cadangan. Geoapify Free plan tidak memerlukan kartu kredit (3.000 kredit/hari, boleh komersial dengan atribusi "Powered by Geoapify" yang sudah tampil di halaman Order Baru).
+
+1. Daftar di [myprojects.geoapify.com](https://myprojects.geoapify.com/), buat project, salin API key.
+2. (Disarankan) Di pengaturan key, batasi pemakaian hanya untuk Geocoding API.
+3. Simpan sebagai Worker secret (jangan ditaruh di frontend):
+
+```powershell
+wrangler.cmd secret put GEOAPIFY_API_KEY
+```
+
+Tanpa secret ini, pencarian tetap jalan memakai Photon/Nominatim, tetapi hasilnya lebih sering kosong. Hasil pencarian disimpan di Cloudflare Cache selama 7 hari sehingga kuota lebih hemat. Customer juga bisa menempel link Google Maps (`maps.app.goo.gl/...`) atau koordinat (`-6.13, 106.74`) di kotak pencarian.
+
 ## 6. First administrator
 
 Before the first deployment used for a controlled setup, set a long, unique bootstrap secret:
