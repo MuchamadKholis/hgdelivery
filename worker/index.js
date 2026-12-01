@@ -1,3 +1,6 @@
+import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
+import{notifyNewOrder,handleNotifyAdmin}from"./notify.js";
+import{mapsConfig,googleRoute}from"./google.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -58,7 +61,7 @@ async function uploadDriveProof(env,file,orderId){
   const meta=await sent.json();if(!sent.ok||!meta.id)throw new Error("Upload foto ke Google Drive gagal");return meta;
 }
 
-async function api(r,env){const u=new URL(r.url),p=u.pathname;
+async function api(r,env,ctx){const u=new URL(r.url),p=u.pathname;
 if(!["GET","HEAD","OPTIONS"].includes(r.method)){
   const origin=r.headers.get("Origin");
   if(!origin||origin!==u.origin)return json({error:"Permintaan lintas situs ditolak"},403);
@@ -108,37 +111,19 @@ if(r.method==="POST"&&p==="/api/auth/register"){
  await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'CUSTOMER_REGISTERED','USER',?,'Pendaftaran customer mandiri')").bind(uid(),id,id).run();
  return json({ok:true,user:{id,name:b.name.trim(),email,phone,role:"CUSTOMER"}},201,{"set-cookie":cookie(token,604800)});
 }
-if(r.method==="POST"&&p==="/api/auth/logout")if(r.method==="POST"&&p==="/api/auth/logout"){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(t)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":cookie("",0)})}
+if(r.method==="POST"&&p==="/api/auth/logout"){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(t)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":cookie("",0)})}
 const user=await userFrom(r,env);if(p==="/api/auth/me"&&r.method==="GET")return user?json({user}):json({error:"Unauthorized"},401);if(!user)return json({error:"Silakan login"},401);if(p==="/api/account/dashboard"&&r.method==="GET"){if(user.role==="COURIER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN courier_share ELSE 0 END),0) total_income FROM orders WHERE courier_id=?").bind(user.id).first();return json({metrics:m})}if(user.role==="CUSTOMER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN total_payment ELSE 0 END),0) total_payment FROM orders WHERE customer_id=?").bind(user.id).first();return json({metrics:m})}return json({error:"Dashboard khusus customer dan kurir"},403)};if(p==="/api/auth/profile"&&r.method==="PATCH"){const b=await body(r),name=String(b?.name||"").trim(),email=String(b?.email||"").trim().toLowerCase(),phone=typeof b?.phone==="string"?b.phone.trim().slice(0,30):"";if(name.length<2||name.length>100||!validEmail(email))return json({error:"Nama atau email tidak valid."},400);try{await env.DB.prepare("UPDATE users SET name=?,email=?,phone=? WHERE id=?").bind(name,email,phone||null,user.id).run()}catch{return json({error:"Email sudah digunakan akun lain."},409)}return json({ok:true,user:{...user,name,email,phone:phone||null}})}
-if(p==="/api/geocode/search"&&r.method==="GET"){
- const q=(u.searchParams.get("q")||"").trim();
- if(q.length<3||q.length>180)return json({error:"Masukkan minimal 3 karakter alamat."},400);
- let results=[];
- try{
-  const photon=new URL("https://photon.komoot.io/api/");
-  photon.search=new URLSearchParams({q,lang:"id",limit:"10",lat:"-6.3000",lon:"106.8000"}).toString();
-  const pr=await fetch(photon.toString(),{headers:{"Accept":"application/geo+json"}});
-  if(pr.ok){const pd=await pr.json().catch(()=>null);results=(pd?.features||[]).map(f=>({lat:String(f.geometry.coordinates[1]),lon:String(f.geometry.coordinates[0]),display_name:[f.properties.name,f.properties.street,f.properties.district,f.properties.city||f.properties.county,f.properties.state,f.properties.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(", "),source:"Photon"}))}
- }catch(e){console.error("PHOTON_GEOCODE_FAILED",String(e))}
- if(!results.length){
-  try{const target=new URL("https://nominatim.openstreetmap.org/search");target.search=new URLSearchParams({format:"jsonv2",addressdetails:"1",limit:"8",countrycodes:"id",accept_language:"id",q}).toString();const nr=await fetch(target.toString(),{headers:{"User-Agent":"HGDelivery/1.0 (address search)","Accept-Language":"id"}});if(nr.ok){const rows=await nr.json().catch(()=>[]);results=(Array.isArray(rows)?rows:[]).map(x=>({...x,source:"Nominatim"}))}else console.error("NOMINATIM_GEOCODE_FAILED",nr.status)}catch(e){console.error("NOMINATIM_GEOCODE_FAILED",String(e))}
- }
- return json({results:results.slice(0,10)});
-}
-if(p==="/api/geocode/reverse"&&r.method==="GET"){
- const lat=Number(u.searchParams.get("lat")),lon=Number(u.searchParams.get("lon"));
- if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return json({error:"Titik koordinat tidak valid."},400);
- try{const target=new URL("https://nominatim.openstreetmap.org/reverse");target.search=new URLSearchParams({format:"jsonv2",lat:String(lat),lon:String(lon),zoom:"18",addressdetails:"1",accept_language:"id"}).toString();const response=await fetch(target.toString(),{headers:{"User-Agent":"HGDelivery/1.0 (reverse address)","Accept-Language":"id"}});if(response.ok){const result=await response.json().catch(()=>null);if(result?.display_name)return json({display_name:result.display_name})}}catch(e){console.error("GEOCODE_REVERSE_FAILED",String(e))}
- return json({display_name:lat.toFixed(6)+", "+lon.toFixed(6)});
-}
+if(p==="/api/geocode/search"&&r.method==="GET")return geocodeSearch(u,env,user);
+if(p==="/api/geocode/reverse"&&r.method==="GET")return geocodeReverse(u,env);
+if(p==="/api/geocode/resolve"&&r.method==="GET")return geocodeResolve(u,env,user);
 if(r.method==="POST"&&p==="/api/route/estimate"){
  if(user.role!=="ADMIN"&&user.role!=="CUSTOMER")return json({error:"Fitur estimasi hanya untuk admin dan customer"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];
  if(!b||!coords.every(v=>typeof v==="number"&&Number.isFinite(v))||Math.abs(b.pickup_lat)>90||Math.abs(b.destination_lat)>90||Math.abs(b.pickup_lng)>180||Math.abs(b.destination_lng)>180)return json({error:"Koordinat lokasi tidak valid"},400);
  if(Math.abs(b.pickup_lat-b.destination_lat)<0.000001&&Math.abs(b.pickup_lng-b.destination_lng)<0.000001)return json({error:"Lokasi jemput dan tujuan masih berada di titik yang sama. Geser salah satu pin."},400);
  const coordsText=b.pickup_lng+","+b.pickup_lat+";"+b.destination_lng+","+b.destination_lat;
- let routeData=null,provider="OSRM";
- try{const osrm=await fetch("https://router.project-osrm.org/route/v1/driving/"+coordsText+"?overview=full&geometries=geojson&steps=false");const od=await osrm.json().catch(()=>null);if(osrm.ok&&od?.code==="Ok"&&od.routes?.[0])routeData={distance:od.routes[0].distance,duration:od.routes[0].duration,geometry:od.routes[0].geometry};else console.error("OSRM_ROUTE_FAILED",osrm.status,od?.code||"unknown")}catch(e){console.error("OSRM_NETWORK_FAILED",String(e))}
+ let routeData=await googleRoute(env,b),provider=routeData?"Google Maps":"OSRM";
+ if(!routeData)try{const osrm=await fetch("https://router.project-osrm.org/route/v1/driving/"+coordsText+"?overview=full&geometries=geojson&steps=false");const od=await osrm.json().catch(()=>null);if(osrm.ok&&od?.code==="Ok"&&od.routes?.[0])routeData={distance:od.routes[0].distance,duration:od.routes[0].duration,geometry:od.routes[0].geometry};else console.error("OSRM_ROUTE_FAILED",osrm.status,od?.code||"unknown")}catch(e){console.error("OSRM_NETWORK_FAILED",String(e))}
  if(!routeData&&env.OPENROUTESERVICE_API_KEY){
   try{const ors=await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson",{method:"POST",headers:{"authorization":env.OPENROUTESERVICE_API_KEY.trim(),"content-type":"application/json"},body:JSON.stringify({coordinates:[[b.pickup_lng,b.pickup_lat],[b.destination_lng,b.destination_lat]],instructions:false})});const od=await ors.json().catch(()=>null),summary=od?.features?.[0]?.properties?.summary;if(ors.ok&&summary){routeData={distance:summary.distance,duration:summary.duration,geometry:od.features[0].geometry};provider="HeiGIT OpenRouteService"}else console.error("HEIGIT_ROUTE_FAILED",ors.status,String(od?.error?.message||od?.message||"").slice(0,240))}catch(e){console.error("HEIGIT_ROUTE_NETWORK_FAILED",String(e))}
  }
@@ -191,6 +176,7 @@ if(proofParts.length===4&&proofParts[1]==="api"&&proofParts[2]==="proofs"&&proof
 
 const orderPaymentsMatch=p.match(/^\/api\/orders\/([\w-]+)\/payments$/);
 if(orderPaymentsMatch&&(r.method==="GET"||r.method==="POST"))return json({error:"Pencatatan nominal pembayaran tidak digunakan. Status pembayaran dikelola melalui Verified atau Pending."},410);
+const alasan=b=>typeof b?.reason==="string"?b.reason.trim().slice(0,300):"";
 const orderRescheduleMatch=p.match(/^\/api\/orders\/([\w-]+)\/reschedule$/);
 if(orderRescheduleMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
@@ -198,11 +184,12 @@ if(orderRescheduleMatch&&r.method==="PATCH"){
  if(typeof b?.pickup_datetime!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(b.pickup_datetime))return json({error:"Pilih tanggal dan jam baru yang valid."},400);
  const old=await env.DB.prepare("SELECT status,pickup_datetime FROM orders WHERE id=?").bind(orderRescheduleMatch[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
- if(!["NEW_ORDER","VERIFIED","RESCHEDULE"].includes(old.status))return json({error:"Order pada tahap ini tidak dapat dijadwalkan ulang."},409);
+ if(!["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP"].includes(old.status))return json({error:"Order pada tahap ini tidak dapat dijadwalkan ulang."},409);
+ const why=alasan(b);if(why.length<3)return json({error:"Tulis alasan reschedule (minimal 3 karakter)."},400);
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET pickup_datetime=?,status='RESCHEDULE',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(b.pickup_datetime,orderRescheduleMatch[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,'Jadwal penjemputan diperbarui')").bind(uid(),orderRescheduleMatch[1],user.id,old.status,"RESCHEDULE"),
-  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_RESCHEDULED','ORDER',?,?)").bind(uid(),user.id,orderRescheduleMatch[1],old.pickup_datetime+" -> "+b.pickup_datetime)
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderRescheduleMatch[1],user.id,old.status,"RESCHEDULE","Jadwal diubah ke "+b.pickup_datetime.replace("T"," ")+" · Alasan: "+why),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_RESCHEDULED','ORDER',?,?)").bind(uid(),user.id,orderRescheduleMatch[1],old.pickup_datetime+" -> "+b.pickup_datetime+" · "+why)
  ]);
  return json({ok:true,status:"RESCHEDULE",pickup_datetime:b.pickup_datetime});
 }
@@ -213,11 +200,12 @@ if(orderDistanceMatch&&r.method==="PATCH"){
  if(!Number.isFinite(distance)||distance<=0||distance>1000)return json({error:"Jarak harus lebih dari 0 dan maksimal 1.000 km."},400);
  const old=await env.DB.prepare("SELECT status,customer_rate_per_km,courier_rate_per_km,total_payment,distance_km,courier_share,price,minimum_price FROM orders WHERE id=?").bind(orderDistanceMatch[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
- if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order final tidak dapat diubah."},409);
+ if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order sudah final (lunas/dibatalkan), jarak tidak dapat diubah."},409);
  const customerRate=Number(old.customer_rate_per_km||0)||Math.round(Number(old.total_payment||old.price||0)/Math.max(Number(old.distance_km||0),0.1)),courierRate=Number(old.courier_rate_per_km||0)||Math.round(Number(old.courier_share||0)/Math.max(Number(old.distance_km||0),0.1));
  const total=Math.max(Number(old.minimum_price||0),Math.round(distance*customerRate)),courier=Math.min(total,Math.round(distance*courierRate)),company=total-courier;
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET distance_km=?,total_payment=?,price=?,courier_share=?,company_share=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(distance,total,total,courier,company,orderDistanceMatch[1]),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderDistanceMatch[1],user.id,old.status,old.status,"Jarak dikoreksi "+Number(old.distance_km||0)+" → "+distance+" km; total "+total),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_DISTANCE_CORRECTED','ORDER',?,?)").bind(uid(),user.id,orderDistanceMatch[1],"Jarak menjadi "+distance+" km; total "+total)
  ]);
  return json({ok:true,distance_km:distance,total_payment:total});
@@ -234,7 +222,7 @@ if(orderPaymentStatusMatch&&r.method==="PATCH"){
  const next=approved==="VERIFIED"?"SUCCESS":"PENDING_PAYMENT",pay=approved==="VERIFIED"?"PAID":"PENDING";
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET status=?,payment_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(next,pay,orderPaymentStatusMatch[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderPaymentStatusMatch[1],user.id,old.status,next,"Pembayaran "+approved.toLowerCase()),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderPaymentStatusMatch[1],user.id,old.status,next,approved==="VERIFIED"?"Pembayaran diverifikasi, order selesai":"Bukti pembayaran ditolak"+(alasan(b)?" · Alasan: "+alasan(b):"")),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"PAYMENT_STATUS_CHANGED","ORDER",orderPaymentStatusMatch[1],old.status+" -> "+next)
  ]);
  return json({ok:true,status:next,payment_status:pay});
@@ -356,19 +344,21 @@ if(activeMatch&&r.method==="PATCH"){
 const assignMatch=p.match(/^\/api\/orders\/([\w-]+)\/assign$/);
 if(assignMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const b=await body(r),courier=await env.DB.prepare("SELECT id FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
+ const b=await body(r),courier=await env.DB.prepare("SELECT id,name FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
  if(!courier)return json({error:"Pilih akun kurir aktif yang valid"},400);
  const order=await env.DB.prepare("SELECT id,courier_id,status FROM orders WHERE id=?").bind(assignMatch[1]).first();
  if(!order)return json({error:"Order tidak ditemukan"},404);
- if(!["VERIFIED","RESCHEDULE","ON_TRIP"].includes(order.status))return json({error:"Kurir hanya dapat ditugaskan pada order yang sudah diverifikasi dan belum menyelesaikan trip."},409);
+ if(!["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP"].includes(order.status))return json({error:"Kurir hanya dapat ditugaskan pada order yang belum menyelesaikan trip."},409);
  const previous=order.status;
  await env.DB.batch([
-  env.DB.prepare("UPDATE orders SET courier_id=?,status='ON_TRIP',assigned_at=CASE WHEN status IN ('VERIFIED','RESCHEDULE') THEN CURRENT_TIMESTAMP ELSE assigned_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?").bind(courier.id,order.id,previous),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),order.id,user.id,previous,"ON_TRIP",previous==="ON_TRIP"?"Kurir diganti: "+courier.id:"Kurir ditugaskan: "+courier.id),
+  env.DB.prepare("UPDATE orders SET courier_id=?,status='ON_TRIP',assigned_at=CASE WHEN status IN ('NEW_ORDER','VERIFIED','RESCHEDULE') THEN CURRENT_TIMESTAMP ELSE assigned_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?").bind(courier.id,order.id,previous),
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),order.id,user.id,previous,"ON_TRIP",previous==="ON_TRIP"?"Kurir diganti ke "+courier.name:previous==="NEW_ORDER"?"Order dikonfirmasi, kurir ditugaskan: "+courier.name:"Kurir ditugaskan: "+courier.name),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,previous==="ON_TRIP"?"COURIER_REASSIGNED":"COURIER_ASSIGNED","ORDER",order.id,courier.id)
  ]);
  return json({ok:true,status:"ON_TRIP"});
 }
+{const nr=await handleNotifyAdmin(r,p,env,user,body);if(nr)return nr}
+if(p==="/api/config/maps"&&r.method==="GET")return mapsConfig(env);
 if(p==="/api/presets"&&r.method==="GET"){
  const d=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key LIKE 'preset_location:%' ORDER BY setting_key").all();
  const locations=(d.results||[]).map(x=>{try{return JSON.parse(x.setting_value)}catch{return null}}).filter(x=>x&&x.active!==false);
@@ -419,7 +409,7 @@ if(p==="/api/admin/pricing"&&r.method==="POST"){
  ]);
  return json({ok:true,id},201);
 }
-if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
+if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
 if(p==="/api/orders"&&r.method==="POST"){
  if(user.role!=="CUSTOMER"&&user.role!=="ADMIN")return json({error:"Hanya customer yang dapat membuat order"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];
@@ -478,6 +468,7 @@ if(p==="/api/orders"&&r.method==="POST"){
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,to_status,note) VALUES(?,?,?,'NEW_ORDER','Order dibuat')").bind(uid(),oid,user.id),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_CREATED','ORDER',?,?)").bind(uid(),user.id,oid,"Order "+code+" dibuat oleh "+user.role)
  ]);
+ {const job=notifyNewOrder(env,{order_code:code,type:b.type,customer_name:name,customer_phone:phone,pickup_datetime:b.pickup_datetime,vehicle,passenger_count:b.passenger_count,item_type:b.item_type,recipient_name:b.recipient_name,pickup_label:b.pickup_label.trim(),destination_label:b.destination_label.trim(),distance_km:distance,total,created_by:user.role},u.origin).catch(e=>console.error("NOTIFY_NEW_ORDER_FAILED",String(e)));if(ctx?.waitUntil)ctx.waitUntil(job);else await job}
  return json({ok:true,order_code:code,total_payment:total,distance_km:distance},201);
 }
 const m=p.match(/^\/api\/orders\/([\w-]+)\/status$/);
@@ -487,14 +478,16 @@ if(m&&r.method==="PATCH"){
  const old=await env.DB.prepare("SELECT status FROM orders WHERE id=?").bind(m[1]).first();
  if(!old)return json({error:"Order tidak ditemukan"},404);
  if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order final tidak dapat diubah lagi."},409);
- const transitions={NEW_ORDER:["VERIFIED","RESCHEDULE","CANCEL"],VERIFIED:["RESCHEDULE","CANCEL"],RESCHEDULE:["VERIFIED","CANCEL"]};
- if(!(transitions[old.status]||[]).includes(b?.status))return json({error:"Alur status tidak valid. Order hanya dapat diverifikasi, dijadwalkan ulang, atau dibatalkan pada tahap ini."},409);
+ const transitions={NEW_ORDER:["VERIFIED","CANCEL"],VERIFIED:["CANCEL"],RESCHEDULE:["VERIFIED","CANCEL"],ON_TRIP:["CANCEL"]};
+ if(!(transitions[old.status]||[]).includes(b?.status))return json({error:"Perubahan status ini tidak diizinkan pada tahap sekarang."},409);
+ const why=alasan(b)||(typeof b?.note==="string"?b.note.trim().slice(0,300):"");
+ if(b.status==="CANCEL"&&why.length<3)return json({error:"Tulis alasan pembatalan (minimal 3 karakter)."},400);
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP,cancelled_at=CASE WHEN ?='CANCEL' THEN CURRENT_TIMESTAMP ELSE cancelled_at END WHERE id=?").bind(b.status,b.status,m[1]),
-  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),m[1],user.id,old.status,b.status,typeof b.note==="string"?b.note.slice(0,500):null),
-  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"ORDER_STATUS_CHANGED","ORDER",m[1],old.status+" -> "+b.status)
+  env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),m[1],user.id,old.status,b.status,b.status==="CANCEL"?"Dibatalkan · Alasan: "+why:(why||"Order dikonfirmasi")),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"ORDER_STATUS_CHANGED","ORDER",m[1],old.status+" -> "+b.status+(why?" · "+why:""))
  ]);
  return json({ok:true});
 }
 return json({error:"Endpoint tidak ditemukan"},404)}
-export default{async fetch(r,env){const u=new URL(r.url);if(u.pathname.startsWith("/api/")){try{return await api(r,env)}catch(e){return json({error:"Kesalahan server",detail:env.ENVIRONMENT==="development"?String(e):undefined},500)}}return env.ASSETS.fetch(r)}};
+export default{async fetch(r,env,ctx){const u=new URL(r.url);if(u.pathname.startsWith("/api/")){try{return await api(r,env,ctx)}catch(e){return json({error:"Kesalahan server",detail:env.ENVIRONMENT==="development"?String(e):undefined},500)}}return env.ASSETS.fetch(r)}};
