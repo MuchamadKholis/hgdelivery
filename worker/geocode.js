@@ -207,7 +207,7 @@ export async function geocodeSearch(u, env, user) {
 
   const q = rapikan(asli);
   const lokal = await cariLokal(env, user, q);
-  if (lokal.length >= 5) return json({ status: "ok", results: lokal });
+  if (lokal.length >= 5 || u.searchParams.get("local") === "1") return json({ status: lokal.length ? "ok" : "empty", results: lokal });
 
   const ext = await denganCache("s:" + mode + ":" + q.toLowerCase(), 604800, async () => {
     const kuota = await cekKuota(env, user);

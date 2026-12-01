@@ -1,5 +1,6 @@
 import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
 import{notifyNewOrder,handleNotifyAdmin}from"./notify.js";
+import{mapsConfig,googleRoute}from"./google.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -121,8 +122,8 @@ if(r.method==="POST"&&p==="/api/route/estimate"){
  if(!b||!coords.every(v=>typeof v==="number"&&Number.isFinite(v))||Math.abs(b.pickup_lat)>90||Math.abs(b.destination_lat)>90||Math.abs(b.pickup_lng)>180||Math.abs(b.destination_lng)>180)return json({error:"Koordinat lokasi tidak valid"},400);
  if(Math.abs(b.pickup_lat-b.destination_lat)<0.000001&&Math.abs(b.pickup_lng-b.destination_lng)<0.000001)return json({error:"Lokasi jemput dan tujuan masih berada di titik yang sama. Geser salah satu pin."},400);
  const coordsText=b.pickup_lng+","+b.pickup_lat+";"+b.destination_lng+","+b.destination_lat;
- let routeData=null,provider="OSRM";
- try{const osrm=await fetch("https://router.project-osrm.org/route/v1/driving/"+coordsText+"?overview=full&geometries=geojson&steps=false");const od=await osrm.json().catch(()=>null);if(osrm.ok&&od?.code==="Ok"&&od.routes?.[0])routeData={distance:od.routes[0].distance,duration:od.routes[0].duration,geometry:od.routes[0].geometry};else console.error("OSRM_ROUTE_FAILED",osrm.status,od?.code||"unknown")}catch(e){console.error("OSRM_NETWORK_FAILED",String(e))}
+ let routeData=await googleRoute(env,b),provider=routeData?"Google Maps":"OSRM";
+ if(!routeData)try{const osrm=await fetch("https://router.project-osrm.org/route/v1/driving/"+coordsText+"?overview=full&geometries=geojson&steps=false");const od=await osrm.json().catch(()=>null);if(osrm.ok&&od?.code==="Ok"&&od.routes?.[0])routeData={distance:od.routes[0].distance,duration:od.routes[0].duration,geometry:od.routes[0].geometry};else console.error("OSRM_ROUTE_FAILED",osrm.status,od?.code||"unknown")}catch(e){console.error("OSRM_NETWORK_FAILED",String(e))}
  if(!routeData&&env.OPENROUTESERVICE_API_KEY){
   try{const ors=await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson",{method:"POST",headers:{"authorization":env.OPENROUTESERVICE_API_KEY.trim(),"content-type":"application/json"},body:JSON.stringify({coordinates:[[b.pickup_lng,b.pickup_lat],[b.destination_lng,b.destination_lat]],instructions:false})});const od=await ors.json().catch(()=>null),summary=od?.features?.[0]?.properties?.summary;if(ors.ok&&summary){routeData={distance:summary.distance,duration:summary.duration,geometry:od.features[0].geometry};provider="HeiGIT OpenRouteService"}else console.error("HEIGIT_ROUTE_FAILED",ors.status,String(od?.error?.message||od?.message||"").slice(0,240))}catch(e){console.error("HEIGIT_ROUTE_NETWORK_FAILED",String(e))}
  }
@@ -357,6 +358,7 @@ if(assignMatch&&r.method==="PATCH"){
  return json({ok:true,status:"ON_TRIP"});
 }
 {const nr=await handleNotifyAdmin(r,p,env,user,body);if(nr)return nr}
+if(p==="/api/config/maps"&&r.method==="GET")return mapsConfig(env);
 if(p==="/api/presets"&&r.method==="GET"){
  const d=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key LIKE 'preset_location:%' ORDER BY setting_key").all();
  const locations=(d.results||[]).map(x=>{try{return JSON.parse(x.setting_value)}catch{return null}}).filter(x=>x&&x.active!==false);

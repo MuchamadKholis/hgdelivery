@@ -66,6 +66,27 @@ wrangler.cmd secret put GEOAPIFY_API_KEY
 
 Tanpa secret ini, pencarian tetap jalan memakai Photon/Nominatim, tetapi hasilnya lebih sering kosong. Hasil pencarian disimpan di Cloudflare Cache selama 7 hari sehingga kuota lebih hemat. Customer juga bisa menempel link Google Maps (`maps.app.goo.gl/...`) atau koordinat (`-6.13, 106.74`) di kotak pencarian.
 
+## 5a. Google Maps (opsional, disarankan)
+
+Kalau secret Google Maps diisi, aplikasi memakai **peta Google**, **pencarian alamat Google Places**, dan **jarak rute Google Routes**. Tanpa secret ini, aplikasi tetap memakai OpenStreetMap + Geoapify/Photon + OSRM. Kalau key ditolak Google, aplikasi otomatis kembali ke OpenStreetMap.
+
+Di Google Cloud Console (oleh tim IT):
+1. Pastikan **billing aktif** pada project. Ini wajib walaupun pemakaian di bawah kuota gratis (setiap SKU Essentials dapat 10.000 panggilan gratis per bulan).
+2. Aktifkan **Maps JavaScript API**, **Places API (New)**, dan **Routes API**.
+3. Buat dua key:
+   - **Key browser**: *Application restriction* → Websites → domain aplikasi (mis. `https://hgdelivery.example.workers.dev/*`); *API restriction* → Maps JavaScript API + Places API (New).
+   - **Key server**: *Application restriction* → None; *API restriction* → Routes API saja.
+4. Pasang **budget alert** di Billing.
+
+Lalu simpan sebagai secret:
+
+```powershell
+wrangler.cmd secret put GOOGLE_MAPS_BROWSER_KEY
+wrangler.cmd secret put GOOGLE_MAPS_SERVER_KEY
+```
+
+Kalau hanya ada satu key, cukup isi `GOOGLE_MAPS_BROWSER_KEY` (key itu juga dipakai untuk Routes API, dengan risiko kuota rute bisa dipakai pihak lain karena key tampil di browser).
+
 ## 5b. Notifikasi WhatsApp order baru (CallMeBot, gratis)
 
 Atur di aplikasi: **Settings → Notifikasi WA**. Setiap nomor admin mendaftar sekali ke bot CallMeBot (petunjuk ada di halaman tersebut), lalu nama, nomor, dan API key dimasukkan dan disimpan. Tidak perlu secret Wrangler; API key disimpan di D1 dan tidak pernah dikirim balik utuh ke browser. Pengiriman berjalan di latar belakang sehingga tidak memperlambat pembuatan order, dan kegagalan kirim tidak menggagalkan order. Status kirim terakhir per nomor tampil di halaman pengaturan.
