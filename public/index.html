@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261201-3">
+  <link rel="stylesheet" href="/styles.css?v=20261202-1">
 </head>
 <body>
   <header class="top">
@@ -319,6 +319,7 @@
           <button type="button" class="user-role-tab" data-role="COURIER">Kurir</button>
           <button type="button" class="user-role-tab" data-role="CUSTOMER">Customer</button>
         </div>
+        <p id="cpHint" class="muted cp-hint">Admin bertanda <b>CP WhatsApp</b> muncul sebagai tujuan "Admin" saat customer atau kurir menekan Kirim WhatsApp. Admin lain tidak ditampilkan.</p>
         <form id="userForm" class="inline-form user-create-form" hidden>
           <div class="section-head">
             <h3 id="userFormTitle">Add Admin</h3>
@@ -408,6 +409,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261201-3"></script>
+  <script src="/app.js?v=20261202-1"></script>
 </body>
 </html>

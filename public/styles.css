@@ -422,3 +422,7 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .notify-add{display:grid;grid-template-columns:1fr 1fr 1.2fr auto;gap:8px;align-items:center}
 .notify-actions{display:flex;gap:8px;margin-top:14px}
 @media (max-width:720px){.notify-add{grid-template-columns:1fr}.notify-actions>*{flex:1}}
+
+.cp-pill{background:var(--brand-50);color:var(--brand-700);border:1px solid var(--brand-100);font-size:10.5px;margin-left:4px}
+.wa-recipient-dialog select+select{margin-top:8px}
+.cp-hint{margin:10px 0 0;font-size:12.5px}
