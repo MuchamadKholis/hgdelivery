@@ -1,0 +1,384 @@
+const $=s=>document.querySelector(s);let me=null;let publicPricing={};const maps={};const defaults={pickup:[-6.3422,106.7383],destination:[-6.2966,106.7124]};
+async function api(path,opt={}){const r=await fetch(path,{...opt,credentials:"same-origin",headers:{"content-type":"application/json",...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok){const e=Error(d.error||"Permintaan gagal");e.diagnostic=d.diagnostic;throw e}return d}
+async function loadPresetOptions(){try{const d=await api("/api/presets"),locations=d.locations||[];["pickup","destination"].forEach(key=>{const sel=$("#"+key+"Preset");if(!sel)return;sel.hidden=!locations.length;sel.replaceChildren(new Option("★ Lokasi tersimpan…",""));locations.forEach(loc=>sel.add(new Option(loc.name,loc.id)));sel.onchange=()=>{const loc=locations.find(x=>x.id===sel.value);sel.value="";if(!loc)return;pilihLokasi(key,{name:loc.name,display_name:loc.address,lat:loc.lat,lon:loc.lng})}})}catch{}}
+function start(user){me=user;$("#login").hidden=true;$("#app").hidden=false;document.querySelectorAll("#app > section").forEach(s=>s.hidden=s.id!=="dashboard");document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab==="dashboard"));$("#welcomeName").textContent=user.name;$("#userbar").textContent=({ADMIN:"Admin",COURIER:"Kurir",CUSTOMER:"Customer"})[user.role]||user.role;$("#logout").hidden=false;$("#welcomeDate").textContent=new Date().toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long"}).toUpperCase();$("#profileName").value=user.name||"";$("#profilePhone").value=user.phone||"";$("#profileEmail").value=user.email||"";renderAccount();document.querySelectorAll(".admin-only").forEach(x=>x.hidden=user.role!=="ADMIN");$("#customerNameInput").value=user.name||"";$("#customerPhoneInput").value=user.phone||"";$("#customerEmailInput").value=user.email||"";if(user.role==="COURIER"){document.querySelector('[data-tab="new"]').hidden=true;$("#new").hidden=true;}setDefaultOrderDates();const dt=new Date(Date.now()+15*60000);dt.setMinutes(dt.getMinutes()-dt.getTimezoneOffset());$("#pickupDateTimeInput").value=dt.toISOString().slice(0,16);updateFare();initMaps();loadPresetOptions();loadOrders();loadPublicPricing();loadRoleDashboard();if(user.role==="ADMIN"){loadDashboard();loadPricing()}}
+async function loadRoleDashboard(){
+ const root=$("#roleDashboard"),history=$("#roleHistory");if(!root||me?.role==="ADMIN"){if(root)root.hidden=true;if(history)history.hidden=true;return}
+ root.hidden=false;history.hidden=false;
+ try{
+  const [d,summary]=await Promise.all([api("/api/orders"),api("/api/account/dashboard")]),orders=d.orders||[],active=orders.filter(o=>!["SUCCESS","CANCEL"].includes(o.status)),done=orders.filter(o=>["SUCCESS","CANCEL"].includes(o.status)),m=summary.metrics||{};
+  const money=Number(me.role==="COURIER"?m.total_income:m.total_payment)||0;const items=[["Total Order",m.total_orders??orders.length],["Active Order",m.active_orders??active.length],["History",m.history_orders??done.length],[me.role==="COURIER"?"Total Earnings":"Total Payment",rupiah(money)]];
+  root.replaceChildren();items.forEach(([label,value])=>{const card=document.createElement("article");card.className="metric";const small=document.createElement("small");small.textContent=label;const strong=document.createElement("strong");strong.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value);card.append(small,strong);root.append(card)});
+  history.replaceChildren();const heading=document.createElement("h2");heading.textContent="History";history.append(heading);let page=1;const size=5;
+  const render=()=>{history.querySelectorAll(".history-row,.pagination").forEach(x=>x.remove());const rows=done.slice((page-1)*size,page*size);if(!rows.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="Belum ada riwayat order.";history.append(empty);return}rows.forEach(o=>{const row=document.createElement("article");row.className="history-row";const b=document.createElement("b");b.textContent=o.order_code+" · "+o.status;const p=document.createElement("p");p.textContent=(o.pickup_label||"")+" → "+(o.destination_label||"");const moneyLine=document.createElement("p");moneyLine.textContent=(me.role==="COURIER"?"Pendapatan: ":"Pembayaran: ")+rupiah(me.role==="COURIER"?(o.courier_share||0):(o.total_payment||o.price||0));row.append(b,p,moneyLine);history.append(row)});const pager=document.createElement("div");pager.className="pagination";const prev=document.createElement("button");prev.className="secondary";prev.textContent="Sebelumnya";prev.disabled=page===1;prev.onclick=()=>{page--;render()};const next=document.createElement("button");next.className="secondary";next.textContent="Berikutnya";next.disabled=page*size>=done.length;next.onclick=()=>{page++;render()};pager.append(prev,next);history.append(pager)};render();
+ }catch(e){root.textContent="Ringkasan akun belum dapat dimuat."}
+}
+async function exportOrders(){
+ const msg=$("#exportMessage");msg.textContent="Menyiapkan file…";
+ const from=$("#filterDateFrom").value,to=$("#filterDateTo").value,service=$("#filterService").value,status=$("#filterStatus").value;
+ const params=new URLSearchParams();if(from)params.set("from",from);if(to)params.set("to",to);if(service!=="ALL")params.set("type",service);if(status!=="ALL")params.set("status",status);
+ try{const res=await fetch("/api/admin/orders/export?"+params.toString(),{credentials:"same-origin"});if(!res.ok){const data=await res.json().catch(()=>({}));throw Error(data.error||"Export gagal")}
+ const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="HGDelivery_Orders_"+(from||"all")+"_"+(to||"all")+".csv";document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);msg.textContent="Export berhasil diunduh.";
+ }catch(e){msg.textContent=e.message}
+}
+async function loadDashboard(){const root=$("#dashboardMetrics");try{const d=await api("/api/admin/dashboard"),m=d.metrics;root.replaceChildren();const items=[["Total order",m.total_orders],["Perlu ditinjau",m.waiting_orders],["Sedang berjalan",m.active_orders],["Selesai",m.completed_orders],["Kurir aktif",m.active_couriers],["Customer aktif",m.active_customers],["Total pendapatan",rupiah(m.total_revenue)],["Bayar kurir",rupiah(m.courier_payout)],["Bersih perusahaan",rupiah(m.company_net)]];items.forEach(([label,value])=>{const card=document.createElement("div");card.className="metric";const name=document.createElement("small");name.textContent=label;const number=document.createElement("strong");number.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value??"0");card.append(name,number);root.append(card)})}catch(e){root.textContent="Ringkasan dashboard belum dapat dimuat: "+e.message}}
+let activePin="pickup";
+
+/* ---------- penyedia peta: Google Maps (jika key tersedia) atau OpenStreetMap/Leaflet ---------- */
+let mapProvider="osm";
+const PIN_COLOR={pickup:"#1f6b4f",destination:"#e8590c"};
+function loadGoogleMaps(key){return new Promise((resolve,reject)=>{const cb="__hgGmapsReady";const t=setTimeout(()=>reject(new Error("timeout")),9000);window[cb]=()=>{clearTimeout(t);resolve()};window.gm_authFailure=()=>{console.error("Google Maps key ditolak (cek API yang aktif, billing, dan batasan domain). Beralih ke OpenStreetMap.");fallbackToOsm()};const s=document.createElement("script");s.src="https://maps.googleapis.com/maps/api/js?key="+encodeURIComponent(key)+"&v=weekly&libraries=places&language=id&region=ID&loading=async&callback="+cb;s.async=true;s.onerror=()=>{clearTimeout(t);reject(new Error("load"))};document.head.append(s)})}
+let mapForceOsm=false;
+async function fallbackToOsm(){if(mapProvider!=="google"&&maps.map)return;mapForceOsm=true;mapProvider="osm";document.body.classList.remove("gmaps");setAttribution();$("#map")?.replaceChildren();maps.map=null;maps.markers={};maps.loading=null;routeLine=null;await initMaps();["pickup","destination"].forEach(k=>{if(hasPoint(k))ensureMarker(k,Number($("#"+k+"Lat").value),Number($("#"+k+"Lng").value))});if(hasPoint("pickup")&&hasPoint("destination"))scheduleRouteEstimate()}
+async function pickMapProvider(){if(mapForceOsm||typeof api!=="function")return;try{const c=await api("/api/config/maps");if(c.provider==="google"&&c.browser_key){await loadGoogleMaps(c.browser_key);if(window.google?.maps?.Map){mapProvider="google";document.body.classList.add("gmaps");setAttribution();return}}}catch(e){console.warn("Google Maps tidak dipakai:",e.message)}mapProvider="osm";setAttribution()}
+function setAttribution(){const el=$("#mapAttribution");if(!el)return;if(mapProvider==="google")el.textContent="Peta, pencarian alamat & rute: Google Maps";else el.innerHTML='Pencarian alamat: <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Powered by Geoapify</a> · Peta © OpenStreetMap'}
+const MapLib={
+ map(id){
+  if(mapProvider!=="google"){return L.map(id,{zoomControl:true})}
+  const g=google.maps,gm=new g.Map(document.getElementById(id),{center:{lat:-6.22,lng:106.78},zoom:11,mapTypeControl:false,streetViewControl:false,fullscreenControl:false,clickableIcons:false,gestureHandling:"greedy"});
+  return{gm,setView([lat,lng],z){gm.setCenter({lat,lng});if(z)gm.setZoom(z);return this},getZoom(){return gm.getZoom()||11},getCenter(){const c=gm.getCenter();return{lat:c.lat(),lng:c.lng()}},invalidateSize(){g.event.trigger(gm,"resize")},fitBounds(b,o){gm.fitBounds(b,o?.padding?.[0]??36)},removeLayer(l){l.remove()},on(ev,fn){if(ev==="click")gm.addListener("click",e=>fn({latlng:{lat:e.latLng.lat(),lng:e.latLng.lng()}}));return this}};
+ },
+ tiles(map){if(mapProvider!=="google")L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map)},
+ marker(key,lat,lng,onDrag,map){
+  if(mapProvider!=="google"){const m=L.marker([lat,lng],{draggable:true,icon:pinIcon(key)}).addTo(map);m.on("dragend",()=>{const p=m.getLatLng();onDrag(p.lat,p.lng)});return m}
+  const g=google.maps,letter=key==="pickup"?"A":"B";
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="34" height="44" viewBox="0 0 34 44"><path d="M17 42s14-14.6 14-25A14 14 0 0 0 3 17c0 10.4 14 25 14 25z" fill="'+PIN_COLOR[key]+'" stroke="#fff" stroke-width="3"/><text x="17" y="22" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#fff">'+letter+'</text></svg>';
+  const m=new g.Marker({position:{lat,lng},map:map.gm,draggable:true,title:key==="pickup"?"Titik jemput":"Titik tujuan",icon:{url:"data:image/svg+xml;charset=UTF-8,"+encodeURIComponent(svg),scaledSize:new g.Size(34,44),anchor:new g.Point(17,42)}});
+  m.addListener("dragend",()=>{const p=m.getPosition();onDrag(p.lat(),p.lng())});
+  return{getLatLng(){const p=m.getPosition();return{lat:p.lat(),lng:p.lng()}},setLatLng([a,b]){m.setPosition({lat:a,lng:b})},remove(){m.setMap(null)}};
+ },
+ route(geometry,map){
+  if(mapProvider!=="google"){const l=L.geoJSON(geometry,{style:{color:"#1f6b4f",weight:5,opacity:.9}});l.addTo(map);return l}
+  const g=google.maps,path=(geometry?.coordinates||[]).map(([lng,lat])=>({lat,lng})),bounds=new g.LatLngBounds();path.forEach(p=>bounds.extend(p));
+  const line=new g.Polyline({path,map:map.gm,strokeColor:"#1f6b4f",strokeWeight:5,strokeOpacity:.9});
+  return{getBounds(){return bounds},remove(){line.setMap(null)}};
+ }
+};
+async function googleSuggest(key,q){
+ const st=searchState[key],{AutocompleteSuggestion,AutocompleteSessionToken}=await google.maps.importLibrary("places");
+ if(!st.token)st.token=new AutocompleteSessionToken();
+ const c=maps.map?.getCenter?.()||{lat:-6.22,lng:106.78};
+ const {suggestions}=await AutocompleteSuggestion.fetchAutocompleteSuggestions({input:q,sessionToken:st.token,includedRegionCodes:["id"],language:"id",region:"id",locationBias:{center:c,radius:50000}});
+ return(suggestions||[]).filter(s=>s.placePrediction).slice(0,6).map(s=>{const p=s.placePrediction;return{source:"Google",name:p.mainText?.text||p.text.text,address:p.secondaryText?.text||"",display_name:p.text.text,_pred:p}});
+}
+async function resolveGooglePlace(key,item){
+ const place=item._pred.toPlace();await place.fetchFields({fields:["location","formattedAddress","displayName"]});searchState[key].token=null;
+ return{...item,lat:place.location.lat(),lon:place.location.lng(),display_name:place.formattedAddress||item.display_name,name:place.displayName||item.name};
+}
+const pinIcon=k=>L.divIcon({className:"hg-pin",iconSize:[30,40],iconAnchor:[15,38],popupAnchor:[0,-34],html:'<div class="hg-pin-body '+(k==="pickup"?"a":"b")+'"><span>'+(k==="pickup"?"A":"B")+"</span></div>"});
+async function initMaps(){if(maps.map){maps.map.invalidateSize();return}if(maps.loading)return maps.loading;maps.loading=pickMapProvider();await maps.loading;const map=MapLib.map("map").setView([-6.22,106.78],11);MapLib.tiles(map);maps.map=map;maps.markers={};map.on("click",e=>setPoint(activePin,e.latlng.lat,e.latlng.lng,true));document.querySelectorAll("[data-pin-target]").forEach(b=>b.onclick=()=>setActivePin(b.dataset.pinTarget,true));$("#mapFullscreen")?.addEventListener("click",async()=>{const el=$("#map");if(!el)return;try{if(!document.fullscreenElement)await el.requestFullscreen();else await document.exitFullscreen()}catch{el.classList.toggle("map-fullscreen-fallback")}setTimeout(()=>map.invalidateSize(),120)});document.addEventListener("fullscreenchange",()=>setTimeout(()=>map.invalidateSize(),120))}
+function setActivePin(key,focus){activePin=key;document.querySelectorAll("[data-pin-target]").forEach(x=>x.classList.toggle("active",x.dataset.pinTarget===key));document.querySelectorAll(".location-block").forEach(x=>x.classList.toggle("active",x.dataset.loc===key));const m=maps.markers?.[key];if(focus&&m)maps.map.setView(m.getLatLng(),Math.max(maps.map.getZoom(),16))}
+function ensureMarker(key,lat,lng){if(!maps.map)return null;let m=maps.markers[key];if(!m){m=MapLib.marker(key,lat,lng,(a,b)=>setPoint(key,a,b,true),maps.map);maps.markers[key]=m}else m.setLatLng([lat,lng]);return m}
+function hasPoint(key){return $("#"+key+"Lat").value!==""&&Number.isFinite(Number($("#"+key+"Lat").value))}
+async function reverse(lat,lng){try{const d=await api("/api/geocode/reverse?lat="+encodeURIComponent(lat)+"&lon="+encodeURIComponent(lng));return d.display_name||lat.toFixed(6)+", "+lng.toFixed(6)}catch{return lat.toFixed(6)+", "+lng.toFixed(6)}}
+async function setPoint(key,lat,lng,rev){routeQuoteId="";ensureMarker(key,lat,lng);$("#"+key+"Lat").value=lat;$("#"+key+"Lng").value=lng;$("#"+key+"Label").closest(".location-block")?.classList.add("filled");if(rev){$("#"+key+"Label").value="Mencari alamat titik…";$("#"+key+"Label").value=await reverse(lat,lng)}if(key==="pickup"&&!hasPoint("destination"))setActivePin("destination");if(hasPoint("pickup")&&hasPoint("destination"))scheduleRouteEstimate();else maps.map?.setView([lat,lng],Math.max(maps.map.getZoom(),15))}
+const searchState={pickup:{seq:0,timer:null,items:[],idx:-1},destination:{seq:0,timer:null,items:[],idx:-1}};
+const isLinkOrCoord=q=>/https?:\/\//i.test(q)||/^\s*\(?-?\d{1,2}\.\d+\s*[, ]\s*-?\d{1,3}\.\d+\)?\s*$/.test(q);
+function resultsBox(key){return $("#"+key+"Results")}
+function closeResults(key){const box=resultsBox(key);box.hidden=true;box.replaceChildren();$("#"+key+"Search").setAttribute("aria-expanded","false");searchState[key].items=[];searchState[key].idx=-1}
+function showMessage(key,text,cls){const box=resultsBox(key);box.replaceChildren();const p=document.createElement("div");p.className="results-msg "+(cls||"");p.textContent=text;box.append(p);box.hidden=false}
+async function pilihLokasi(key,item){if(item._pred&&item.lat==null){showMessage(key,"Mengambil titik lokasi…","loading");try{item=await resolveGooglePlace(key,item)}catch(e){showMessage(key,"Gagal mengambil titik dari Google. Coba lagi atau ketuk titik di peta.","warn");return}}const lat=Number(item.lat),lng=Number(item.lon);if(!Number.isFinite(lat)||!Number.isFinite(lng))return;closeResults(key);$("#"+key+"Search").value=item.name||"";setPoint(key,lat,lng,false);$("#"+key+"Label").value=item.display_name||item.name||"";maps.map?.setView([lat,lng],17)}
+function renderResults(key,rows,info){const box=resultsBox(key),st=searchState[key];box.replaceChildren();st.items=rows;st.idx=-1;const icons={"Tersimpan":"★","Riwayat":"↺","Google Maps":"⌖","Koordinat":"⌖","Google":"📍"};rows.forEach((item,i)=>{const b=document.createElement("button");b.type="button";b.className="result";b.setAttribute("role","option");b.id=key+"-opt-"+i;const ic=document.createElement("span");ic.className="result-icon";ic.textContent=icons[item.source]||"⌾";const tx=document.createElement("span");tx.className="result-text";const nm=document.createElement("b");nm.textContent=item.name||item.display_name;const ad=document.createElement("small");ad.textContent=item.address&&item.address!==item.name?item.address:"";tx.append(nm,ad);b.append(ic,tx);if(item.source==="Tersimpan"||item.source==="Riwayat"){const tag=document.createElement("em");tag.className="result-tag";tag.textContent=item.source;b.append(tag)}else if(item.approx){const tag=document.createElement("em");tag.className="result-tag warn";tag.textContent="Perkiraan";b.append(tag)}b.onmousedown=e=>e.preventDefault();b.onclick=()=>pilihLokasi(key,item);box.append(b)});if(info){const p=document.createElement("div");p.className="results-msg small";p.textContent=info;box.append(p)}box.hidden=false;$("#"+key+"Search").setAttribute("aria-expanded","true")}
+async function searchPlace(key,mode){const input=$("#"+key+"Search"),q=input.value.trim(),st=searchState[key];clearTimeout(st.timer);if(q.length<3){if(mode==="full")showMessage(key,"Ketik minimal 3 huruf alamat atau nama tempat.");else closeResults(key);return}const seq=++st.seq;const link=isLinkOrCoord(q)&&/https?:\/\//i.test(q);showMessage(key,link?"Membaca link Google Maps…":"Mencari…","loading");if(mapProvider==="google"&&!isLinkOrCoord(q)){try{const loc=await api("/api/geocode/search?local=1&q="+encodeURIComponent(q)).catch(()=>({results:[]}));if(seq!==st.seq)return;const lokal=loc.results||[];if(mode!=="full"&&lokal.length>=3){renderResults(key,lokal.slice(0,6),"Tidak ada yang cocok? Tekan Enter untuk mencari di Google.");return}const g=await googleSuggest(key,q);if(seq!==st.seq)return;const rows=lokal.slice(0,4).concat(g);if(rows.length){renderResults(key,rows,g.length?"Hasil alamat dari Google":"");return}showMessage(key,"Alamat belum ketemu. Coba nama jalan + kecamatan, tempel link Google Maps, atau ketuk titiknya di peta.","warn");return}catch(e){console.warn("Google Places gagal, pakai pencarian cadangan:",e.message);if(seq!==st.seq)return}}try{const d=await api(link?"/api/geocode/resolve?input="+encodeURIComponent(q):"/api/geocode/search?mode="+(mode==="full"?"full":"auto")+"&q="+encodeURIComponent(q));if(seq!==st.seq)return;const rows=d.results||[];if(rows.length===1&&(link||rows[0].source==="Koordinat")){pilihLokasi(key,rows[0]);return}if(!rows.length){if(d.status==="limit")showMessage(key,d.error,"warn");else if(d.status==="provider_error")showMessage(key,"Layanan peta sedang sibuk. Coba lagi sebentar, pilih lokasi tersimpan, atau ketuk titik di peta.","warn");else if(mode!=="full")showMessage(key,"Belum ketemu. Tekan Enter untuk pencarian lengkap.");else showMessage(key,d.error||"Alamat belum ketemu. Coba nama jalan + kecamatan, tempel link Google Maps, atau ketuk titiknya di peta.","warn");return}renderResults(key,rows,d.query_used?"Dicari sebagai: "+d.query_used:"")}catch(x){if(seq===st.seq)showMessage(key,x.message||"Pencarian gagal. Coba lagi.","warn")}}
+function moveActive(key,dir){const st=searchState[key],box=resultsBox(key);if(box.hidden||!st.items.length)return false;st.idx=(st.idx+dir+st.items.length)%st.items.length;box.querySelectorAll(".result").forEach((b,i)=>b.classList.toggle("active",i===st.idx));const el=box.querySelectorAll(".result")[st.idx];el?.scrollIntoView({block:"nearest"});$("#"+key+"Search").setAttribute("aria-activedescendant",el?.id||"");return true}
+["pickup","destination"].forEach(key=>{const input=$("#"+key+"Search");input.addEventListener("input",()=>{const st=searchState[key];clearTimeout(st.timer);const q=input.value.trim();st.timer=setTimeout(()=>searchPlace(key,"auto"),isLinkOrCoord(q)?150:450)});input.addEventListener("keydown",e=>{if(e.key==="ArrowDown"){if(moveActive(key,1))e.preventDefault()}else if(e.key==="ArrowUp"){if(moveActive(key,-1))e.preventDefault()}else if(e.key==="Enter"){e.preventDefault();const st=searchState[key];if(st.idx>=0&&st.items[st.idx])pilihLokasi(key,st.items[st.idx]);else searchPlace(key,"full")}else if(e.key==="Escape")closeResults(key)});input.addEventListener("focus",()=>setActivePin(key,false));input.addEventListener("blur",()=>setTimeout(()=>{if(!resultsBox(key).contains(document.activeElement))closeResults(key)},180))});
+document.querySelectorAll("[data-search]").forEach(b=>b.onclick=()=>searchPlace(b.dataset.search,"full"));
+document.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>{$("#serviceTypeInput").value=b.dataset.service;document.querySelectorAll("[data-service]").forEach(x=>{x.classList.toggle("active",x===b);x.setAttribute("aria-checked",x===b?"true":"false")});updateFare()});
+$("#swapLocations").onclick=()=>{const f=k=>({lat:$("#"+k+"Lat").value,lng:$("#"+k+"Lng").value,label:$("#"+k+"Label").value,search:$("#"+k+"Search").value});const a=f("pickup"),b=f("destination");const put=(k,v)=>{$("#"+k+"Lat").value=v.lat;$("#"+k+"Lng").value=v.lng;$("#"+k+"Label").value=v.label;$("#"+k+"Search").value=v.search;if(v.lat!=="")ensureMarker(k,Number(v.lat),Number(v.lng));else if(maps.markers[k]){maps.markers[k].remove();delete maps.markers[k]}};put("pickup",b);put("destination",a);routeQuoteId="";if(hasPoint("pickup")&&hasPoint("destination"))scheduleRouteEstimate()};
+document.querySelectorAll("[data-gps]").forEach(b=>b.onclick=()=>{const k=b.dataset.gps;if(!navigator.geolocation)return alert("GPS tidak didukung di perangkat ini.");const old=b.textContent;b.textContent="Mencari lokasi…";b.disabled=true;navigator.geolocation.getCurrentPosition(p=>{b.textContent=old;b.disabled=false;const a=p.coords.latitude,o=p.coords.longitude;setActivePin(k);maps.map?.setView([a,o],17);$("#"+k+"Search").value="";setPoint(k,a,o,true)},()=>{b.textContent=old;b.disabled=false;alert("Lokasi tidak dapat diakses. Izinkan akses lokasi di browser, lalu coba lagi.")},{enableHighAccuracy:true,timeout:12000})});
+$("#loginForm").onsubmit=async e=>{e.preventDefault();$("#loginError").textContent="";try{const d=await api("/api/auth/login",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});start(d.user)}catch(x){$("#loginError").textContent=x.message}};
+$("#registerForm").onsubmit=async e=>{e.preventDefault();const msg=$("#registerMessage");msg.textContent="Membuat akun…";try{const d=await api("/api/auth/register",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});msg.textContent="Akun customer berhasil dibuat.";start(d.user)}catch(x){msg.textContent=x.message}};
+$("#logout").onclick=async()=>{await api("/api/auth/logout",{method:"POST"});location.reload()};
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));["dashboard","new","orders","users","pricing","account"].forEach(k=>{if($("#"+k))$("#"+k).hidden=b.dataset.tab!==k});if(b.dataset.tab==="new")setTimeout(()=>maps.map?.invalidateSize(),80);if(b.dataset.tab==="users")loadUsers();if(b.dataset.tab==="pricing")loadPricing();if(b.dataset.tab==="dashboard")loadRoleDashboard()});
+let routeLine=null,routeKm=0,routeQuoteId="";
+function rupiah(n){return "Rp "+Math.round(Number(n)||0).toLocaleString("id-ID")}
+function updateFare(){
+ const type=$("#serviceTypeInput").value,vehicle=$("#vehicleTypeInput").value,km=routeKm;
+ const key=type==="SEND"?"SEND":vehicle==="Mobil"?"RIDE_CAR":"RIDE_MOTOR",rule=publicPricing[key]||{},rate=Number(rule.rate_per_km??(type==="SEND"?2000:vehicle==="Mobil"?3500:1500)),minimum=Number(rule.minimum_price??(type==="SEND"?6000:5000));
+ const total=km>0?Math.max(minimum,Math.round(km*rate)):0;
+ $("#fareServiceLabel").textContent=type==="SEND"?"TARIF HG SEND":"TARIF HG RIDE";$("#customerNameLabel").textContent=type==="SEND"?"Nama Pengirim *":"Nama Pemesan / Penumpang *";
+ $("#fareRateLabel").textContent=rupiah(rate)+" / km";
+ $("#fareTotalDisplay").textContent=rupiah(total);
+ $("#fareDistanceDisplay").textContent=km.toLocaleString("id-ID",{minimumFractionDigits:1,maximumFractionDigits:1})+" km";
+ $("#fareBanner").classList.toggle("send",type==="SEND");
+ $("#rideFields").hidden=type!=="RIDE";
+ $("#sendFields").hidden=type!=="SEND";
+ $("#rideFields").querySelectorAll("input,select").forEach(x=>x.disabled=type!=="RIDE");
+ $("#sendFields").querySelectorAll("input,select").forEach(x=>x.disabled=type!=="SEND");
+ $("#vehicleGroup").hidden=type!=="RIDE";
+ const btn=$("#placeOrderButton");if(btn)btn.textContent=total>0?"Pesan Sekarang · "+rupiah(total):"Pesan Sekarang";
+}
+async function estimateRoute(){const button=$("#mapFullscreen"),box=$("#routeEstimate"),v=Object.fromEntries(new FormData($("#orderForm")));["pickup_lat","pickup_lng","destination_lat","destination_lng"].forEach(k=>v[k]=Number(v[k]));if(![v.pickup_lat,v.pickup_lng,v.destination_lat,v.destination_lng].every(Number.isFinite)){box.textContent="Pilih lokasi jemput dan tujuan terlebih dahulu.";return}if(button)button.disabled=true;box.className="route-note";box.textContent="Menghitung rute…";try{const d=await api("/api/route/estimate",{method:"POST",body:JSON.stringify(v)});routeKm=Number(d.distance_km)||0;routeQuoteId=d.quote_id||"";box.className="route-note ok";updateFare();box.textContent="± "+routeKm.toLocaleString("id-ID")+" km · ± "+d.duration_minutes.toLocaleString("id-ID")+" menit · Estimasi argo "+$("#fareTotalDisplay").textContent+". Jarak aktual bisa berubah sesuai kondisi jalan.";if(routeLine){routeLine.remove?routeLine.remove():maps.map.removeLayer(routeLine)}routeLine=MapLib.route(d.geometry,maps.map);maps.map.fitBounds(routeLine.getBounds(),{padding:[36,36]})}catch(x){routeKm=0;routeQuoteId="";updateFare();box.className="route-note warn";box.textContent=x.message}finally{if(button)button.disabled=false}};
+let routeDebounce=null;function scheduleRouteEstimate(){clearTimeout(routeDebounce);routeDebounce=setTimeout(()=>estimateRoute(),650)}
+
+$("#serviceTypeInput").onchange=updateFare;$("#vehicleTypeInput").onchange=updateFare;
+
+updateFare();
+$("#orderForm").onsubmit=async e=>{e.preventDefault();const msg=$("#orderMessage"),btn=$("#placeOrderButton");msg.className="form-message";if(!hasPoint("pickup")||!hasPoint("destination")){msg.classList.add("error");msg.textContent="Pilih lokasi jemput dan tujuan dulu (cari alamat atau ketuk peta).";$("#pickupSearch").scrollIntoView({behavior:"smooth",block:"center"});return}if(!(routeKm>0)){msg.classList.add("error");msg.textContent="Jarak rute belum terhitung. Tunggu sebentar atau geser pin ke jalan terdekat.";return}const v=Object.fromEntries(new FormData(e.target));["pickup_lat","pickup_lng","destination_lat","destination_lng"].forEach(k=>v[k]=Number(v[k]));v.distance_km=routeKm;v.route_quote_id=routeQuoteId;btn.disabled=true;try{const d=await api("/api/orders",{method:"POST",body:JSON.stringify(v)});msg.classList.add("success");msg.textContent="✓ Order berhasil dibuat: "+d.order_code+" · Total "+rupiah(d.total_payment)+". Cek status di menu Orders.";loadOrders()}catch(x){msg.classList.add("error");msg.textContent=x.message}finally{btn.disabled=false}};
+async function loadSummary(){
+ try{
+  const d=await api("/api/admin/summary"),root=$("#dashboardSummary");root.replaceChildren();
+  const items=[["Active Users",d.users],["Active Couriers",d.active_couriers],["Total Orders",d.orders],["Ongoing Orders",d.active_orders],["Completed",d.completed],["Cancelled",d.cancelled]];
+  items.forEach(([label,value])=>{const el=document.createElement("article");el.className="metric";const title=document.createElement("small");title.textContent=label;const number=document.createElement("strong");number.textContent=Number(value).toLocaleString("id-ID");el.append(title,number);root.append(el)});
+ }catch(e){$("#dashboardSummary").textContent=e.message}
+}
+let openOrderIds=new Set();
+let adminOrderView='ACTIVE',ordersPage=1,ordersPageSize=10;
+function setDefaultOrderDates(){const now=new Date(),today=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10),first=today.slice(0,8)+'01';if($('#filterDateFrom')&&!$('#filterDateFrom').value)$('#filterDateFrom').value=first;if($('#filterDateTo')&&!$('#filterDateTo').value)$('#filterDateTo').value=today;}
+
+function waNumber(phone){let n=String(phone||"").replace(/[^0-9]/g,"");if(n.startsWith("0"))n="62"+n.slice(1);else if(n.startsWith("8"))n="62"+n;return n}
+function bukaWA(phone,text){const n=waNumber(phone);if(!n){alert("Nomor WhatsApp belum tersedia.");return}window.open("https://wa.me/"+n+"?text="+encodeURIComponent(text),"_blank","noopener")}
+const STATUS_LABEL={NEW_ORDER:"ORDER BARU",VERIFIED:"DIKONFIRMASI",RESCHEDULE:"DIJADWALKAN ULANG",PROCESS:"DIPROSES",ON_TRIP:"KURIR JALAN",TRIP_COMPLETED:"TRIP SELESAI",PENDING_PAYMENT:"MENUNGGU PEMBAYARAN",SUCCESS:"SELESAI",CANCEL:"DIBATALKAN"};
+function orderTimeline(o){
+ const wrap=document.createElement("div");
+ if(o.status==="CANCEL"){wrap.className="order-timeline cancelled";wrap.textContent="✕ Order dibatalkan";}
+ else{
+  const steps=["Order masuk",o.status==="RESCHEDULE"?"Dijadwal":"Dikonfirmasi","Kurir jalan","Trip selesai","Lunas"];
+  const at={NEW_ORDER:0,VERIFIED:1,RESCHEDULE:1,PROCESS:2,ON_TRIP:2,TRIP_COMPLETED:3,PENDING_PAYMENT:3,SUCCESS:4}[o.status]??0;
+  wrap.className="order-timeline";
+  steps.forEach((t,i)=>{const st=document.createElement("div");st.className="tl-step"+(i<at||o.status==="SUCCESS"?" done":i===at?" now":"");const dot=document.createElement("i");const lb=document.createElement("span");lb.textContent=t;st.append(dot,lb);wrap.append(st)});
+ }
+ const frag=document.createDocumentFragment();frag.append(wrap);
+ if(o.status_note&&["CANCEL","RESCHEDULE","PENDING_PAYMENT"].includes(o.status)){const n=document.createElement("p");n.className="status-note";n.textContent=o.status_note;frag.append(n)}
+ return frag;
+}
+function adminActions(o,couriers,waText,patch){
+ const url=x=>"/api/orders/"+encodeURIComponent(o.id)+x;
+ const el=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x};
+ const btn=(parent,label,cls,fn)=>{const b=el("button",cls,label);b.type="button";b.onclick=()=>fn(b);parent.append(b);return b};
+ const courierSelect=(parent,current)=>{const s=el("select");s.setAttribute("aria-label","Pilih kurir");[["","Pilih kurir…"],...couriers.map(x=>[x.id,x.name+" · "+(x.phone||x.email)])].forEach(([v,t])=>s.add(new Option(t,v)));if(current)s.value=current;parent.append(s);return s};
+ const field=(parent,label,input)=>{const l=el("label","mini-field");l.append(el("span",null,label),input);parent.append(l);return input};
+ const box=el("div","admin-actions-group");box.append(el("b",null,"TINDAKAN ADMIN"));
+ const main=el("div","action-panel action-main");box.append(main);
+ const s=o.status,courierName=o.courier_name||(couriers.find(x=>x.id===o.courier_id)||{}).name;
+ if(["NEW_ORDER","VERIFIED","RESCHEDULE"].includes(s)){
+  main.append(el("b",null,s==="NEW_ORDER"?"Konfirmasi & tugaskan kurir":s==="RESCHEDULE"?"Jadwal baru "+String(o.pickup_datetime||"").replace("T"," ")+" — tugaskan kurir":"Tugaskan kurir"));
+  const row=el("div","assignline");main.append(row);const sel=courierSelect(row,o.courier_id);
+  btn(row,s==="NEW_ORDER"?"Konfirmasi & Tugaskan":"Tugaskan Kurir","primary compact",b=>{if(!sel.value){alert("Pilih kurir dulu.");return}patch(b,url("/assign"),{courierId:sel.value})});
+  if(s!=="VERIFIED")btn(main,"Konfirmasi dulu, kurir menyusul","link-btn",b=>patch(b,url("/status"),{status:"VERIFIED"}));
+ }else if(s==="ON_TRIP"||s==="PROCESS"){
+  main.append(el("b",null,"Kurir "+(courierName||"")+" sedang jalan"),el("p","muted","Order otomatis pindah ke Trip Selesai setelah kurir mengunggah foto bukti."));
+  const row=el("div","assignline");main.append(row);
+  btn(row,"Kirim detail ke WA kurir","primary compact",()=>bukaWA(o.courier_phone||(couriers.find(x=>x.id===o.courier_id)||{}).phone,waText));
+ }else if(s==="TRIP_COMPLETED"||s==="PENDING_PAYMENT"){
+  main.append(el("b",null,s==="PENDING_PAYMENT"?"Menunggu pembayaran":"Cek foto bukti lalu tandai lunas"),el("p","muted",s==="PENDING_PAYMENT"?"Bukti sebelumnya ditolak. Tandai lunas setelah pembayaran diterima.":"Lihat foto bukti di bawah sebelum menandai lunas."));
+  const row=el("div","assignline");main.append(row);
+  btn(row,"✓ Lunas — Selesaikan Order","primary compact",b=>{if(confirm("Tandai order "+o.order_code+" lunas? Order akan terkunci."))patch(b,url("/payment-status"),{status:"VERIFIED"})});
+  if(s==="TRIP_COMPLETED")btn(row,"Tolak bukti","danger-ghost compact",b=>{const r=prompt("Alasan bukti ditolak (opsional):","");if(r!==null)patch(b,url("/payment-status"),{status:"PENDING",reason:r})});
+ }else{
+  main.append(el("p","muted",s==="SUCCESS"?"Order selesai dan terkunci.":"Order dibatalkan."));
+  return box;
+ }
+ // ---- menu Lainnya ----
+ const more=el("details","more-actions");more.append(el("summary",null,"Lainnya"));const menu=el("div","more-menu");const form=el("div","more-form");more.append(menu,form);box.append(more);
+ const open=(b,build)=>{menu.querySelectorAll("button").forEach(x=>x.classList.toggle("active",x===b));form.replaceChildren();build(form)};
+ const canMove=["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP","PROCESS"].includes(s);
+ if(canMove)btn(menu,"Reschedule","ghost compact",b=>open(b,f=>{
+  const d=el("input");d.type="datetime-local";d.value=String(o.pickup_datetime||"").slice(0,16);field(f,"Jadwal baru",d);
+  const r=el("input");r.maxLength=300;r.placeholder="contoh: customer minta mundur 1 jam";field(f,"Alasan *",r);
+  btn(f,"Simpan jadwal","primary compact",x=>{if(!d.value)return alert("Pilih jadwal baru.");if(r.value.trim().length<3)return alert("Tulis alasan reschedule.");patch(x,url("/reschedule"),{pickup_datetime:d.value,reason:r.value})});
+  if(s==="ON_TRIP")f.append(el("p","muted","Kurir saat ini tetap tercatat; tugaskan lagi saat jadwal baru tiba."));
+ }));
+ if(s==="ON_TRIP")btn(menu,"Ubah kurir","ghost compact",b=>open(b,f=>{
+  const sel=courierSelect(f,o.courier_id);btn(f,"Simpan kurir","primary compact",x=>{if(!sel.value)return alert("Pilih kurir.");if(sel.value===o.courier_id)return alert("Kurir masih sama.");patch(x,url("/assign"),{courierId:sel.value})});
+ }));
+ btn(menu,"Ubah jarak","ghost compact",b=>open(b,f=>{
+  const oldKm=Number(o.distance_km||0),oldTotal=Number(o.total_payment||o.price||0);
+  const rate=Number(o.customer_rate_per_km||0)||Math.round(oldTotal/Math.max(oldKm,0.1)),min=Number(o.minimum_price||0);
+  const inp=el("input");inp.type="number";inp.min="0.1";inp.max="1000";inp.step="0.1";inp.value=oldKm;field(f,"Jarak (km)",inp);
+  const prev=el("p","fare-preview");f.append(prev);
+  const calc=()=>{const km=Number(inp.value);if(!(km>0)){prev.textContent="Masukkan jarak yang valid.";return}const t=Math.max(min,Math.round(km*rate));prev.textContent="Tarif: "+rupiah(oldTotal)+" → "+rupiah(t)+(t!==oldTotal?(t>oldTotal?" (+":" (−")+rupiah(Math.abs(t-oldTotal))+")":"")};inp.oninput=calc;calc();
+  btn(f,"Simpan jarak","primary compact",x=>{const km=Number(inp.value);if(!(km>0&&km<=1000))return alert("Jarak harus 0,1 – 1.000 km.");patch(x,url("/distance"),{distance_km:km})});
+ }));
+ if(canMove)btn(menu,"Batalkan order","danger-ghost compact",b=>open(b,f=>{
+  const r=el("input");r.maxLength=300;r.placeholder="contoh: customer membatalkan";field(f,"Alasan pembatalan *",r);
+  btn(f,"Batalkan order","danger compact",x=>{if(r.value.trim().length<3)return alert("Tulis alasan pembatalan.");if(confirm("Batalkan order "+o.order_code+"? Tindakan ini tidak bisa dibatalkan."))patch(x,url("/status"),{status:"CANCEL",reason:r.value})});
+ }));
+ return box;
+}
+
+let cpContactsCache=null;
+async function cpContacts(){if(cpContactsCache)return cpContactsCache;try{const d=await api("/api/contacts");cpContactsCache=d.admins||[]}catch{cpContactsCache=[]}return cpContactsCache}
+async function openWaDialog(o,couriers,text){
+ const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
+ const courierPhone=o.courier_phone||((couriers||[]).find(x=>x.id===o.courier_id)||{}).phone;
+ const opts=me.role==="ADMIN"?[["courier","Kurir"],["customer","Customer"],["other","Lainnya (pilih kontak/grup)"]]:[["admin","Admin"],["customer","Customer"],["other","Lainnya (pilih kontak/grup)"]];
+ const admins=me.role==="ADMIN"?[]:await cpContacts();
+ const dlg=el("dialog","wa-recipient-dialog"),title=el("h3",null,"Kirim WhatsApp ke"),hint=el("p","muted","Pilih penerima pesan.");
+ const target=el("select");target.setAttribute("aria-label","Penerima WhatsApp");opts.forEach(([v,t])=>target.add(new Option(t,v)));
+ const cpSel=el("select");cpSel.setAttribute("aria-label","Pilih admin");admins.forEach(a=>cpSel.add(new Option(a.name+" · "+a.phone,a.id)));cpSel.hidden=true;
+ const desc=()=>{const v=target.value;cpSel.hidden=!(v==="admin"&&admins.length>1);
+  hint.textContent=v==="other"?"WhatsApp akan dibuka agar kamu bisa memilih kontak atau grup tujuan.":v==="admin"?(admins.length?(admins.length>1?"Pilih admin yang dituju.":"Ke admin "+admins[0].name+"."):"Belum ada nomor admin yang ditetapkan sebagai kontak. Pilih Lainnya atau hubungi admin."):v==="courier"?(courierPhone?"Ke kurir "+(o.courier_name||"")+".":"Kurir belum ditugaskan."):(o.customer_phone?"Ke "+(o.customer_name||"customer")+" ("+o.customer_phone+").":"Nomor customer belum tersedia.")};
+ target.onchange=desc;desc();
+ const actions=el("div","wa-dialog-actions"),cancel=el("button","ghost","Batal"),go=el("button","primary","Lanjut ke WhatsApp");cancel.type=go.type="button";cancel.onclick=()=>dlg.close();
+ go.onclick=()=>{const v=target.value;if(v==="other"){window.open("https://wa.me/?text="+encodeURIComponent(text),"_blank","noopener");dlg.close();return}
+  const phone=v==="admin"?(admins.length>1?(admins.find(a=>a.id===cpSel.value)||{}).phone:admins[0]?.phone):v==="courier"?courierPhone:o.customer_phone;
+  if(!waNumber(phone)){alert(v==="admin"?"Belum ada nomor admin yang ditetapkan sebagai kontak.":v==="courier"?"Nomor HP kurir belum tersedia atau kurir belum ditugaskan.":"Nomor HP customer belum tersedia.");return}
+  bukaWA(phone,text);dlg.close()};
+ actions.append(cancel,go);dlg.append(title,hint,target,cpSel,actions);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();
+}
+let ordersRenderSequence=0;
+async function loadOrders(){
+ const renderId=++ordersRenderSequence,root=$("#orderList");
+ [...root.querySelectorAll(".order-disclosure[open]")].forEach(x=>openOrderIds.add(x.dataset.orderId));
+ try{
+  const d=await api("/api/orders");if(renderId!==ordersRenderSequence)return;
+  let orders=d.orders||[];if(me.role!=='ADMIN')orders=orders.filter(o=>!['SUCCESS','CANCEL'].includes(o.status));else if(adminOrderView==='ACTIVE')orders=orders.filter(o=>!['SUCCESS','CANCEL'].includes(o.status));else if(adminOrderView==='HISTORY')orders=orders.filter(o=>['SUCCESS','CANCEL'].includes(o.status));const sf=$("#filterService")?.value||"ALL",st=$("#filterStatus")?.value||"ALL",from=$("#filterDateFrom")?.value||"",to=$("#filterDateTo")?.value||"";
+  if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);if(from)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)>=from);if(to)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)<=to);
+  let couriers=[];if(me.role==="ADMIN"){const ud=await api("/api/admin/users");couriers=(ud.users||[]).filter(x=>x.role==="COURIER"&&x.active)}if(renderId!==ordersRenderSequence)return;
+  root.replaceChildren();const totalPages=Math.max(1,Math.ceil(orders.length/ordersPageSize));ordersPage=Math.min(ordersPage,totalPages);const pageItems=orders.slice((ordersPage-1)*ordersPageSize,ordersPage*ordersPageSize);if(!orders.length){$('#orderPagination')?.replaceChildren();root.innerHTML='<div class="empty">Belum ada order untuk filter ini.</div>';return}
+  const labels=STATUS_LABEL;
+  const button=(parent,label,cls,fn)=>{const b=document.createElement("button");b.type="button";b.className=cls||"secondary";b.textContent=label;b.onclick=e=>fn(b,e);parent.append(b);return b};
+  const line=parent=>{const x=document.createElement("div");x.className="assignline";parent.append(x);return x};
+  const select=(parent,items,label)=>{const s=document.createElement("select");s.setAttribute("aria-label",label);items.forEach(([v,t])=>{const o=document.createElement("option");o.value=v;o.textContent=t;s.append(o)});parent.append(s);return s};
+  const patch=async(btn,path,payload)=>{btn.disabled=true;try{await api(path,{method:"PATCH",body:JSON.stringify(payload)});await loadOrders()}catch(e){alert(e.message);btn.disabled=false}};
+  pageItems.forEach(o=>{
+   const card=document.createElement("article");card.className="order order-card";
+   const head=document.createElement("div");head.className="orderhead";const code=document.createElement("b");code.textContent=o.order_code;const badge=document.createElement("span");badge.className="pill status-"+String(o.status).toLowerCase();badge.textContent=labels[o.status]||o.status;head.append(code,badge);card.append(head);card.append(orderTimeline(o));
+   const people=document.createElement("div");people.className="order-people";
+   const c=document.createElement("div");c.innerHTML="<small>CUSTOMER</small>";const cn=document.createElement("b");cn.textContent=o.customer_name||"—";c.append(cn);
+   const k=document.createElement("div");k.innerHTML="<small>KURIR</small>";const kn=document.createElement("b");kn.textContent=o.courier_name||"Belum ditugaskan";k.append(kn);people.append(c,k);card.append(people);
+   const details=document.createElement("details");details.className="order-disclosure";details.dataset.orderId=o.id;details.open=openOrderIds.has(o.id);details.addEventListener("toggle",()=>{if(details.open)openOrderIds.add(o.id);else openOrderIds.delete(o.id)});
+   const sum=document.createElement("summary");sum.textContent=me.role==="ADMIN"?"Detail & tindakan":"Lihat detail";details.append(sum);
+   const body=document.createElement("div");body.className="order-detail-body";const grid=document.createElement("div");grid.className="order-info-grid";
+   const info=(name,value)=>{const x=document.createElement("div"),a=document.createElement("small"),b=document.createElement("span");a.textContent=name;b.textContent=value||"—";x.append(a,b);grid.append(x)};
+   info("Layanan",o.type==="RIDE"?"HG Ride":"HG Send");info("Jadwal",String(o.pickup_datetime||"").replace("T"," "));info("No. HP",o.customer_phone);info("Penerima",o.recipient_name);info("Jemput",o.pickup_label);info("Tujuan",o.destination_label);info("Jarak",Number(o.distance_km||0).toFixed(1)+" km");if(me.role!=="CUSTOMER")info("Tarif customer",rupiah(o.total_payment||o.price||0));if(me.role==="COURIER")info("Pendapatan kurir",rupiah(o.courier_share||0));if(me.role==="CUSTOMER")info("Total bayar",rupiah(o.total_payment||o.price||0));info("Metode bayar",o.payment_method);info("Dibuat",o.created_at?new Date(o.created_at+"Z").toLocaleString("id-ID"):"—");
+   if(me.role==="ADMIN"){info("Bagian kurir",rupiah(o.courier_share||0));info("Bersih perusahaan",rupiah(o.company_share||0))}if(o.notes)info("Catatan",o.notes);body.append(grid);
+   const waLines=o.type==="RIDE"?["*HGRIDE — DETAIL ORDER*","Order No: *"+o.order_code+"*","Customer: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Jadwal: "+(o.pickup_datetime||"-"),"Kendaraan: "+(o.vehicle||"Motor")+" ("+(o.passenger_count||1)+" org)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jarak: "+o.distance_km+" km","Total Argo: *"+rupiah(o.total_payment||o.price)+"* ("+(o.payment_method||"Individual")+")",o.notes?"Catatan: "+o.notes:""]:["*HGSEND — DETAIL ORDER*","Pengirim: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Penerima: "+(o.recipient_name||"-")+" ("+(o.recipient_phone||"-")+")","Barang: "+(o.item_type||"-")+" ("+(o.item_weight_kg||"-")+" kg)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jadwal: "+(o.pickup_datetime||"-"),"Jarak: "+o.distance_km+" km","Total Argo: "+rupiah(o.total_payment||o.price||0)];
+   const wa=line(body);wa.classList.add("wa-actions");button(wa,"Salin teks","secondary",async b=>{try{await navigator.clipboard.writeText(waLines.filter(Boolean).join("\n"));b.textContent="Tersalin ✓"}catch{alert("Tidak dapat menyalin teks.")}});
+   const send=document.createElement("button");send.type="button";send.className="secondary";send.textContent="Kirim WhatsApp";send.onclick=()=>openWaDialog(o,couriers,waLines.filter(Boolean).join("\n"));wa.append(send);
+   if(me.role==="ADMIN")body.append(adminActions(o,couriers,waLines.filter(Boolean).join("\n"),patch));
+   const proof=document.createElement("div");proof.className="proof-box";const pt=document.createElement("b");pt.textContent="Foto bukti";proof.append(pt);const list=document.createElement("div");list.className="proof-list";list.textContent="Memuat bukti…";proof.append(list);body.append(proof);
+   fetch("/api/orders/"+encodeURIComponent(o.id)+"/proofs",{credentials:"same-origin"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Gagal memuat bukti");list.replaceChildren();if(!d.proofs?.length){list.textContent="Belum ada foto bukti.";return}d.proofs.forEach(pr=>{const item=document.createElement("div");item.className="proof-item";const url="/api/proofs/"+encodeURIComponent(pr.id),img=document.createElement("img");img.src=url;img.alt=pr.label||"Bukti pembayaran";img.loading="lazy";img.onclick=()=>{let dlg=document.querySelector("#proofLightbox");if(!dlg){dlg=document.createElement("dialog");dlg.id="proofLightbox";dlg.className="proof-lightbox";dlg.innerHTML='<form method="dialog"><button class="ghost">Close ✕</button></form><img alt="Foto bukti">';document.body.append(dlg);dlg.addEventListener("click",e=>{if(e.target===dlg)dlg.close()})}dlg.querySelector("img").src=url;dlg.showModal()};const cap=document.createElement("span");cap.textContent=(pr.label||"Bukti")+" · "+new Date(pr.created_at+"Z").toLocaleString("id-ID");item.append(img,cap);list.append(item)})}).catch(e=>{list.textContent=e.message});
+   if(me.role==="COURIER"&&o.courier_id===me.id&&o.status==="ON_TRIP"){const up=document.createElement("div");up.className="proof-upload";const file=document.createElement("input");file.type="file";file.accept="image/jpeg,image/png,image/webp";file.capture="environment";const label=document.createElement("input");label.placeholder="Keterangan foto (opsional)";label.maxLength=80;const send=button(up,"Unggah bukti","primary compact",async b=>{if(!file.files?.[0]){alert("Pilih foto terlebih dahulu.");return}b.disabled=true;const fd=new FormData();const compressed=await compressProofImage(file.files[0]);fd.append("file",compressed,"proof.jpg");fd.append("label",label.value||"Bukti");try{const r=await fetch("/api/orders/"+encodeURIComponent(o.id)+"/proofs",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Upload gagal");await loadOrders()}catch(e){alert(e.message);b.disabled=false}});up.prepend(file,label);proof.append(up)}
+   details.append(body);card.append(details);root.append(card);
+  });
+  const pager=$('#orderPagination');if(pager){pager.replaceChildren();const info=document.createElement('span');info.textContent='Halaman '+ordersPage+' dari '+totalPages+' · '+orders.length+' order';const prev=document.createElement('button');prev.className='secondary';prev.textContent='Sebelumnya';prev.disabled=ordersPage<=1;prev.onclick=()=>{ordersPage--;loadOrders()};const next=document.createElement('button');next.className='secondary';next.textContent='Berikutnya';next.disabled=ordersPage>=totalPages;next.onclick=()=>{ordersPage++;loadOrders()};pager.append(prev,info,next)}
+ }catch(e){if(renderId===ordersRenderSequence)root.textContent=e.message}
+}
+async function compressProofImage(file){try{if(!("createImageBitmap" in window))return file;const bitmap=await createImageBitmap(file),scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.78));return blob&&blob.size<file.size?new File([blob],"proof.jpg",{type:"image/jpeg"}):blob?new File([blob],"proof.jpg",{type:"image/jpeg"}):file}catch{return file}}
+let activeUserRole="ADMIN";
+async function loadUsers(){
+ try{
+  const d=await api("/api/admin/users"),root=$("#userList");root.replaceChildren();
+  const table=document.createElement("div");table.className="table-wrap";table.innerHTML="<table class=\"users-table\"><thead><tr><th>Nama</th><th>Email</th><th>Telepon</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table>";root.append(table);
+  const users=(d.users||[]).filter(u=>u.role===activeUserRole);
+  if(!users.length){root.innerHTML='<div class="empty">Belum ada akun '+({ADMIN:"admin",COURIER:"kurir",CUSTOMER:"customer"}[activeUserRole])+".</div>";return}
+  users.forEach(u=>{
+   const el=document.createElement("tr");el.className="user-row";
+   const nameCell=document.createElement("td");nameCell.textContent=u.name;
+   const emailCell=document.createElement("td");emailCell.textContent=u.email||"-";
+   const phoneCell=document.createElement("td");phoneCell.textContent=u.phone||"-";
+   const roleCell=document.createElement("td");roleCell.textContent=({ADMIN:"Admin",COURIER:"Courier",CUSTOMER:"Customer"}[u.role]);
+   const statusCell=document.createElement("td");const status=document.createElement("span");status.className="pill";status.textContent=u.active?"Aktif":"Nonaktif";statusCell.append(status);
+   const actions=document.createElement("div");actions.className="user-actions";
+   const toggle=document.createElement("button");toggle.type="button";toggle.className="secondary";toggle.textContent=u.active?"Disable":"Enable";toggle.disabled=u.id===me.id;
+   toggle.onclick=async()=>{toggle.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/active",{method:"PATCH",body:JSON.stringify({active:!u.active})});await loadUsers()}catch(e){alert(e.message);toggle.disabled=false}};
+   const reset=document.createElement("button");reset.type="button";reset.className="secondary";reset.textContent="Reset Password";
+   reset.onclick=async()=>{const password=prompt("Masukkan password baru (minimal 12 karakter) untuk "+u.name+":");if(password===null)return;if(password.length<12){alert("Password minimal 12 karakter.");return}const again=prompt("Ulangi password baru:");if(again===null)return;if(password!==again){alert("Konfirmasi password tidak sama.");return}reset.disabled=true;try{const result=await api("/api/admin/users/"+encodeURIComponent(u.id)+"/password",{method:"POST",body:JSON.stringify({password})});alert(result.message||"Password berhasil direset.")}catch(e){alert(e.message)}finally{reset.disabled=false}};
+   const remove=document.createElement("button");remove.type="button";remove.className="danger";remove.textContent="Delete User";remove.disabled=u.id===me.id;
+   remove.onclick=async()=>{if(!confirm("Hapus akun "+u.name+"? Tindakan ini permanen dan hanya bisa dilakukan jika akun belum memiliki riwayat order."))return;remove.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id),{method:"DELETE"});await loadUsers()}catch(e){alert(e.message);remove.disabled=false}};
+   if(u.role==="ADMIN"){if(u.is_cp){const badge=document.createElement("span");badge.className="pill cp-pill";badge.textContent="CP WhatsApp";nameCell.append(" ",badge)}const cp=document.createElement("button");cp.type="button";cp.className=u.is_cp?"secondary":"ghost";cp.textContent=u.is_cp?"Lepas CP":"Jadikan CP";cp.title="CP = nomor admin yang muncul saat customer/kurir memilih Kirim WhatsApp ke Admin";cp.onclick=async()=>{cp.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/cp",{method:"PATCH",body:JSON.stringify({is_cp:!u.is_cp})});cpContactsCache=null;await loadUsers()}catch(e){alert(e.message);cp.disabled=false}};actions.append(cp)}
+   actions.append(toggle,reset,remove);const actionCell=document.createElement("td");actionCell.append(actions);el.append(nameCell,emailCell,phoneCell,roleCell,statusCell,actionCell);root.querySelector("tbody").append(el)
+  })
+ }catch(e){$("#userList").textContent=e.message}
+}
+document.querySelectorAll(".user-role-tab").forEach(button=>button.onclick=()=>{activeUserRole=button.dataset.role;$("#cpHint").hidden=activeUserRole!=="ADMIN";document.querySelectorAll(".user-role-tab").forEach(x=>x.classList.toggle("active",x===button));$("#userRoleInput").value=activeUserRole;$("#userFormTitle").textContent="Add "+({ADMIN:"Admin",COURIER:"Courier",CUSTOMER:"Customer"}[activeUserRole]);$("#createUserButton").textContent="Create "+({ADMIN:"Admin",COURIER:"Courier",CUSTOMER:"Customer"}[activeUserRole]);loadUsers()});
+$("#userForm").onsubmit=async e=>{e.preventDefault();const msg=$("#userMessage"),v=Object.fromEntries(new FormData(e.target));v.role=activeUserRole;msg.textContent="";try{await api("/api/admin/users",{method:"POST",body:JSON.stringify(v)});e.target.reset();$("#userRoleInput").value=activeUserRole;msg.textContent=({ADMIN:"Admin",COURIER:"Courier",CUSTOMER:"Customer"}[activeUserRole])+" berhasil dibuat.";await loadUsers()}catch(x){msg.textContent=x.message}};
+$("#refreshUsers").onclick=loadUsers;
+$("#addUserButton").onclick=()=>{$("#userForm").hidden=false;$("#userForm").scrollIntoView({behavior:"smooth",block:"start"})};
+$("#cancelUserForm").onclick=()=>{$("#userForm").hidden=true;$("#userForm").reset();$("#userRoleInput").value=activeUserRole;$("#userMessage").textContent=""};
+
+async function loadPublicPricing(){try{const d=await api("/api/pricing");publicPricing={};(d.rules||[]).forEach(r=>publicPricing[r.service_type]=r);updateFare()}catch{}}
+function parsePresetCsv(text){const rows=[];let row=[],cell="",quoted=false;for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++}else quoted=!quoted}else if(ch===","&&!quoted){row.push(cell.trim());cell=""}else if((ch==="\n"||ch==="\r")&&!quoted){if(ch==="\r"&&text[i+1]==="\n")i++;row.push(cell.trim());if(row.some(x=>x!==""))rows.push(row);row=[];cell=""}else cell+=ch}if(cell||row.length){row.push(cell.trim());rows.push(row)}const header=rows.shift()?.map(x=>x.toLowerCase().replace(/^\ufeff/,""))||[];const ix={name:header.indexOf("name"),address:header.indexOf("address"),lat:header.indexOf("lat"),lng:header.indexOf("lng")};if(Object.values(ix).some(x=>x<0))throw Error("Header CSV wajib: name,address,lat,lng");return rows.filter(r=>r.length).map(r=>({name:r[ix.name],address:r[ix.address],lat:Number(r[ix.lat]),lng:Number(r[ix.lng])}))}
+let presetCache=[],presetPage=1;const PRESETS_PER_PAGE=10;
+async function loadPresets(){
+ const root=$("#presetList");if(!root)return;root.textContent="Memuat lokasi…";
+ try{const d=await api("/api/admin/presets");presetCache=d.locations||[];renderPresets()}catch(e){root.textContent=e.message}
+}
+function renderPresets(){
+ const root=$("#presetList"),pager=$("#presetPagination"),count=$("#presetCount");if(!root)return;
+ const q=($("#presetSearch")?.value||"").trim().toLowerCase(),sf=$("#presetStatusFilter")?.value||"ALL";
+ const tokens=q.split(/\s+/).filter(Boolean);
+ const rows=presetCache.filter(l=>{const on=l.active!==false;if(sf==="ACTIVE"&&!on)return false;if(sf==="INACTIVE"&&on)return false;const t=(l.name+" "+l.address).toLowerCase();return tokens.every(k=>t.includes(k))});
+ const pages=Math.max(1,Math.ceil(rows.length/PRESETS_PER_PAGE));presetPage=Math.min(Math.max(1,presetPage),pages);
+ const items=rows.slice((presetPage-1)*PRESETS_PER_PAGE,presetPage*PRESETS_PER_PAGE);
+ count.textContent=presetCache.length?(rows.length===presetCache.length?presetCache.length+" lokasi":rows.length+" dari "+presetCache.length+" lokasi cocok"):"";
+ root.replaceChildren();pager.replaceChildren();
+ if(!presetCache.length){root.innerHTML='<div class="empty">Belum ada lokasi tersimpan. Tambah satu per satu atau upload CSV.</div>';return}
+ if(!rows.length){root.innerHTML='<div class="empty">Tidak ada lokasi yang cocok dengan pencarian.</div>';return}
+ const el=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x};
+ const act=async(fn)=>{try{await fn();await loadPresets()}catch(e){alert(e.message)}};
+ items.forEach(loc=>{
+  const on=loc.active!==false,row=el("article","preset-row"+(on?"":" off"));
+  const main=el("div","preset-main"),top=el("div","preset-top");top.append(el("b",null,loc.name),el("span","pill "+(on?"status-success":""),on?"Aktif":"Nonaktif"));
+  const coords=Number(loc.lat).toFixed(6)+", "+Number(loc.lng).toFixed(6),map=el("a","preset-map",coords);map.href="https://www.google.com/maps?q="+encodeURIComponent(coords);map.target="_blank";map.rel="noopener";
+  main.append(top,el("p",null,loc.address),map);
+  const actions=el("div","preset-actions");
+  const mk=(label,cls,fn)=>{const b=el("button",cls,label);b.type="button";b.onclick=fn;actions.append(b);return b};
+  mk("Edit","secondary compact",()=>{if(row.querySelector(".preset-edit"))return;const f=el("form","preset-edit");
+   const inp=(label,name,val,type)=>{const l=el("label",null,label),i=el("input");i.name=name;i.value=val;if(type){i.type=type;i.step="any"}i.required=true;l.append(i);return l};
+   const g1=el("div","formgrid"),g2=el("div","formgrid");g1.append(inp("Nama lokasi","name",loc.name),inp("Alamat","address",loc.address));g2.append(inp("Latitude","lat",loc.lat,"number"),inp("Longitude","lng",loc.lng,"number"));
+   const bar=el("div","preset-actions"),save=el("button","primary compact","Simpan"),cancel=el("button","ghost compact","Batal");save.type="submit";cancel.type="button";cancel.onclick=()=>f.remove();bar.append(save,cancel);
+   f.append(g1,g2,bar);f.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));save.disabled=true;act(()=>api("/api/admin/presets/"+encodeURIComponent(loc.id),{method:"PUT",body:JSON.stringify({name:v.name,address:v.address,lat:Number(v.lat),lng:Number(v.lng)})}))};
+   row.append(f);f.querySelector("input").focus()});
+  mk(on?"Nonaktifkan":"Aktifkan","ghost compact",()=>act(()=>api("/api/admin/presets/"+encodeURIComponent(loc.id),{method:"PATCH",body:JSON.stringify({active:!on})})));
+  mk("Hapus","danger-ghost compact",()=>{if(confirm("Hapus lokasi "+loc.name+" secara permanen?"))act(()=>api("/api/admin/presets/"+encodeURIComponent(loc.id),{method:"DELETE"}))});
+  row.append(main,actions);root.append(row);
+ });
+ if(pages>1){
+  const go=n=>{presetPage=n;renderPresets();$("#settingsPresets")?.scrollIntoView({behavior:"smooth",block:"start"})};
+  const nav=(label,n,dis,cur)=>{const b=el("button",cur?"page-num active":"secondary compact",label);b.type="button";b.disabled=dis;b.onclick=()=>go(n);pager.append(b)};
+  nav("‹ Sebelumnya",presetPage-1,presetPage<=1);
+  const from=Math.max(1,Math.min(presetPage-2,pages-4)),to=Math.min(pages,from+4);
+  for(let n=from;n<=to;n++)nav(String(n),n,false,n===presetPage);
+  nav("Berikutnya ›",presetPage+1,presetPage>=pages);
+ }
+}
+{let t;$("#presetSearch")?.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(()=>{presetPage=1;renderPresets()},150)});$("#presetStatusFilter")?.addEventListener("change",()=>{presetPage=1;renderPresets()})}
+let notifyState={enabled:false,recipients:[]},notifyDirty=false;
+async function loadNotify(){const msg=$("#notifyMessage");try{notifyState=await api("/api/admin/notify");notifyDirty=false;msg.textContent="";renderNotify()}catch(e){msg.textContent=e.message}}
+function renderNotify(){
+ const root=$("#notifyList");$("#notifyEnabled").checked=!!notifyState.enabled;root.replaceChildren();
+ if(!notifyState.recipients.length){root.innerHTML='<div class="empty">Belum ada nomor admin. Tambahkan di bawah.</div>';return}
+ const el=(tag,cls,text)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x};
+ notifyState.recipients.forEach((r,i)=>{
+  const row=el("article","preset-row"+(r.active?"":" off")),main=el("div","preset-main"),top=el("div","preset-top");
+  top.append(el("b",null,r.name),el("span","pill "+(r.active?"status-success":""),r.active?"Aktif":"Nonaktif"));
+  main.append(top,el("p",null,r.phone+(r.key_hint?" · API key "+r.key_hint:r.apikey?" · API key baru":"")));
+  if(r.last){const t=new Date(r.last.at).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});main.append(el("small",r.last.ok?"notify-ok":"notify-fail",(r.last.ok?"✓ Terakhir terkirim ":"✕ Gagal ")+t+(r.last.ok?"":" — "+r.last.msg)))}
+  const actions=el("div","preset-actions");
+  const mk=(label,cls,fn)=>{const b=el("button",cls,label);b.type="button";b.onclick=fn;actions.append(b)};
+  mk(r.active?"Nonaktifkan":"Aktifkan","ghost compact",()=>{r.active=!r.active;notifyDirty=true;renderNotify();$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+  mk("Hapus","danger-ghost compact",()=>{if(!confirm("Hapus "+r.name+" dari penerima notifikasi?"))return;notifyState.recipients.splice(i,1);notifyDirty=true;renderNotify();$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+  row.append(main,actions);root.append(row);
+ });
+}
+$("#notifyEnabled")?.addEventListener("change",e=>{notifyState.enabled=e.target.checked;notifyDirty=true;$("#notifyMessage").textContent="Klik Simpan untuk menerapkan perubahan."});
+$("#notifyAddForm")?.addEventListener("submit",e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));if(notifyState.recipients.length>=10)return alert("Maksimal 10 nomor admin.");notifyState.recipients.push({name:v.name.trim(),phone:v.phone.trim(),apikey:v.apikey.trim(),active:true});if(notifyState.recipients.length===1)notifyState.enabled=true;notifyDirty=true;e.target.reset();renderNotify();$("#notifyMessage").textContent="Nomor ditambahkan. Klik Simpan, lalu Kirim tes."});
+$("#notifySave")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#notifyMessage");b.disabled=true;msg.textContent="Menyimpan…";try{notifyState=await api("/api/admin/notify",{method:"POST",body:JSON.stringify({enabled:notifyState.enabled,recipients:notifyState.recipients.map(r=>({id:r.id,name:r.name,phone:r.phone,apikey:r.apikey||"",active:r.active}))})});notifyDirty=false;renderNotify();msg.textContent=notifyState.enabled?"Tersimpan. Notifikasi order baru aktif.":"Tersimpan. Notifikasi sedang nonaktif."}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
+$("#notifyTest")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#notifyMessage");if(notifyDirty)return msg.textContent="Simpan perubahan dulu sebelum kirim tes.";b.disabled=true;msg.textContent="Mengirim pesan tes…";try{const d=await api("/api/admin/notify/test",{method:"POST",body:"{}"});msg.textContent=d.results.map(x=>(x.ok?"✓ ":"✕ ")+x.name+": "+x.msg).join(" · ");await loadNotify();msg.textContent=d.results.map(x=>(x.ok?"✓ ":"✕ ")+x.name+": "+x.msg).join(" · ")}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
+function renderAccount(){
+ if(!me)return;const nm=(me.name||"").trim();
+ $("#accountAvatar").textContent=(nm.split(/\s+/).slice(0,2).map(w=>w[0]).join("")||"?").toUpperCase();
+ $("#accountName").textContent=nm||"—";
+ $("#accountRole").textContent=({ADMIN:"Admin",COURIER:"Kurir",CUSTOMER:"Customer"})[me.role]||me.role;
+ $("#accountRole").dataset.role=me.role;
+ $("#accountContact").textContent=[me.email,me.phone].filter(Boolean).join(" · ");
+}
+document.querySelectorAll(".pw-toggle").forEach(b=>b.onclick=()=>{const i=b.previousElementSibling,show=i.type==="password";i.type=show?"text":"password";b.textContent=show?"Sembunyi":"Lihat";b.setAttribute("aria-label",show?"Sembunyikan password":"Tampilkan password")});
+{const np=$("#newPassword"),cp=$("#confirmPassword");const upd=()=>{if(!np)return;const v=np.value;let sc=0;if(v.length>=12)sc++;if(v.length>=16)sc++;if(/[A-Z]/.test(v)&&/[a-z]/.test(v))sc++;if(/\d/.test(v))sc++;if(/[^A-Za-z0-9]/.test(v))sc++;const bar=$("#pwMeterBar");bar.style.width=(v?Math.max(10,sc*20):0)+"%";bar.dataset.level=sc<=1?"weak":sc<=3?"ok":"strong";$("#pwHint").textContent=!v?"Minimal 12 karakter. Campur huruf besar, angka, atau simbol agar lebih kuat.":v.length<12?"Kurang "+(12-v.length)+" karakter lagi.":sc<=3?"Cukup. Tambah angka/simbol agar lebih kuat.":"Password kuat.";const m=$("#pwMatch");m.textContent=cp.value?(cp.value===v?"✓ Password cocok":"✕ Belum sama"):"";m.dataset.ok=cp.value&&cp.value===v?"1":"0"};np?.addEventListener("input",upd);cp?.addEventListener("input",upd);$("#selfPasswordForm")?.addEventListener("reset",()=>setTimeout(upd))}
+$("#accountLogout")?.addEventListener("click",()=>$("#logout")?.click());
+$("#presetForm")?.addEventListener("submit",async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.lat=Number(v.lat);v.lng=Number(v.lng);const msg=$("#presetMessage");msg.textContent="Menyimpan…";try{await api("/api/admin/presets",{method:"POST",body:JSON.stringify(v)});e.target.reset();msg.textContent="Preset lokasi berhasil ditambahkan.";await loadPresets();$("#presetForm").hidden=true}catch(err){msg.textContent=err.message}});
+$("#refreshPresets")?.addEventListener("click",loadPresets);
+document.querySelectorAll("[data-settings-tab]").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll("[data-settings-tab]").forEach(x=>x.classList.toggle("active",x===b));$("#settingsPricing").hidden=b.dataset.settingsTab!=="pricing";$("#settingsPresets").hidden=b.dataset.settingsTab!=="presets";$("#settingsNotify").hidden=b.dataset.settingsTab!=="notify";if(b.dataset.settingsTab==="presets")loadPresets();if(b.dataset.settingsTab==="notify")loadNotify()}));
+async function loadPricing(){
+ try{
+  const d=await api("/api/admin/pricing"),root=$("#pricingList");window.adminPricing={};(d.rules||[]).forEach(r=>window.adminPricing[r.service_type]=r);updateFare();root.replaceChildren();
+  if(!d.rules.length){root.innerHTML='<div class="empty">Belum ada tarif aktif.</div>';return}
+  d.rules.forEach(r=>{const el=document.createElement("article");el.className="order";const b=document.createElement("b");b.textContent=({RIDE_MOTOR:"HG Ride Motor",RIDE_CAR:"HG Ride Mobil",SEND:"HG Send"})[r.service_type]||r.service_type;const p=document.createElement("p");p.textContent="Customer Rp "+Number(r.rate_per_km).toLocaleString("id-ID")+"/km · Kurir Rp "+Number(r.courier_rate_per_km||0).toLocaleString("id-ID")+"/km · Minimum Rp "+Number(r.minimum_price).toLocaleString("id-ID");el.append(b,p);root.append(el)})
+ }catch(e){$("#pricingList").textContent=e.message}
+}
+$("#pricingForm").onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.rate_per_km=Number(v.rate_per_km);v.courier_rate_per_km=Number(v.courier_rate_per_km);v.minimum_price=Number(v.minimum_price);const msg=$("#pricingMessage");msg.textContent="";try{await api("/api/admin/pricing",{method:"POST",body:JSON.stringify(v)});msg.textContent="Tarif berhasil disimpan.";await loadPricing();e.target.reset();$("#pricingForm").hidden=true}catch(x){msg.textContent=x.message}};
+$("#refreshPricing").onclick=loadPricing;
+$("#refresh").onclick=()=>{ordersPage=1;loadOrders()};document.querySelectorAll("[data-order-view]").forEach(b=>b.onclick=()=>{adminOrderView=b.dataset.orderView;ordersPage=1;document.querySelectorAll("[data-order-view]").forEach(x=>x.classList.toggle("active",x===b));loadOrders()});$("#filterService").onchange=()=>{ordersPage=1;loadOrders()};$("#filterStatus").onchange=()=>{ordersPage=1;loadOrders()};$("#filterDateFrom").onchange=()=>{ordersPage=1;loadOrders()};$("#filterDateTo").onchange=()=>{ordersPage=1;loadOrders()};$("#exportOrders").onclick=exportOrders;$("#addPricingButton")?.addEventListener("click",()=>{$("#pricingForm").hidden=false;$("#pricingForm").scrollIntoView({behavior:"smooth",block:"center"})});$("#addPresetButton")?.addEventListener("click",()=>{$("#presetForm").hidden=false;$("#presetForm").scrollIntoView({behavior:"smooth",block:"center"})});$("#presetCsvFile")?.addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;const msg=$("#presetMessage");msg.textContent="Membaca CSV…";try{const rows=parsePresetCsv(await file.text());if(!rows.length)throw Error("CSV tidak berisi data lokasi.");const result=await api("/api/admin/presets/bulk",{method:"POST",body:JSON.stringify({locations:rows})});msg.textContent=`Berhasil mengimpor ${result.imported} lokasi.`;await loadPresets()}catch(err){msg.textContent=err.message}finally{e.target.value=""}});$("#selfProfileForm")?.addEventListener("submit",async e=>{e.preventDefault();const msg=$("#selfProfileMessage");msg.textContent="Menyimpan profil…";try{const d=await api("/api/auth/profile",{method:"PATCH",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});me=d.user;$("#welcomeName").textContent=me.name;renderAccount();$("#customerNameInput").value=me.name||"";$("#customerPhoneInput").value=me.phone||"";$("#customerEmailInput").value=me.email||"";msg.textContent="Profil berhasil diperbarui."}catch(err){msg.textContent=err.message}});$("#selfPasswordForm")?.addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.target),msg=$("#selfPasswordMessage");if(f.get("new_password")!==f.get("confirm_password")){msg.textContent="Konfirmasi password tidak sama.";return}msg.textContent="Menyimpan password…";try{await api("/api/auth/password",{method:"POST",body:JSON.stringify({current_password:f.get("current_password"),new_password:f.get("new_password")})});e.target.reset();msg.textContent="Password berhasil diubah. Sesi perangkat lain telah dikeluarkan."}catch(err){msg.textContent=err.message}});(async()=>{try{const d=await api("/api/auth/me");start(d.user)}catch{}})();
