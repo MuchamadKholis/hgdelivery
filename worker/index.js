@@ -265,7 +265,7 @@ if(p==="/api/admin/summary"&&r.method==="GET"){
 }
 if(p==="/api/admin/users"&&r.method==="GET"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all();
+ let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
  return json({users:d.results});
 }
 if(p==="/api/admin/users"&&r.method==="POST"){
@@ -323,6 +323,22 @@ if(deleteUserMatch&&r.method==="DELETE"){
   env.DB.prepare("DELETE FROM users WHERE id=?").bind(target.id)
  ]);
  await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'USER_DELETED','USER',?,'Akun dihapus oleh admin')").bind(uid(),user.id,target.id).run();
+ return json({ok:true});
+}
+if(p==="/api/contacts"&&r.method==="GET"){
+ try{const d=await env.DB.prepare("SELECT id,name,phone FROM users WHERE role='ADMIN' AND active=1 AND is_cp=1 AND phone IS NOT NULL AND TRIM(phone)<>'' ORDER BY name").all();return json({admins:d.results||[]})}
+ catch(e){console.error("CONTACTS_FAILED",String(e));return json({admins:[]})}
+}
+const cpMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/cp$/);
+if(cpMatch&&r.method==="PATCH"){
+ if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
+ const b=await body(r),target=await env.DB.prepare("SELECT id,name,role,phone FROM users WHERE id=?").bind(cpMatch[1]).first();
+ if(!target)return json({error:"Pengguna tidak ditemukan"},404);
+ if(target.role!=="ADMIN")return json({error:"Hanya akun admin yang bisa dijadikan CP"},400);
+ if(typeof b?.is_cp!=="boolean")return json({error:"Status CP tidak valid"},400);
+ if(b.is_cp&&String(target.phone||"").replace(/[^0-9]/g,"").length<9)return json({error:"Admin ini belum punya nomor telepon yang valid. Isi nomornya dulu di menu Akun milik admin tersebut."},400);
+ await env.DB.prepare("UPDATE users SET is_cp=? WHERE id=?").bind(b.is_cp?1:0,target.id).run();
+ await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,b.is_cp?"USER_CP_ON":"USER_CP_OFF","USER",target.id,(b.is_cp?"Dijadikan CP: ":"CP dilepas: ")+target.name).run();
  return json({ok:true});
 }
 const activeMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/active$/);
