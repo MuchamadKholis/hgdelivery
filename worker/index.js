@@ -202,7 +202,7 @@ if(orderDistanceMatch&&r.method==="PATCH"){
  if(!old)return json({error:"Order tidak ditemukan"},404);
  if(old.status==="SUCCESS"||old.status==="CANCEL")return json({error:"Order sudah final (lunas/dibatalkan), jarak tidak dapat diubah."},409);
  const customerRate=Number(old.customer_rate_per_km||0)||Math.round(Number(old.total_payment||old.price||0)/Math.max(Number(old.distance_km||0),0.1)),courierRate=Number(old.courier_rate_per_km||0)||Math.round(Number(old.courier_share||0)/Math.max(Number(old.distance_km||0),0.1));
- const total=Math.max(Number(old.minimum_price||0),Math.round(distance*customerRate)),courier=Math.min(total,Math.round(distance*courierRate)),company=total-courier;
+ const total=Math.ceil(Math.max(Number(old.minimum_price||0),distance*customerRate)/100)*100,courier=Math.min(total,Math.round(distance*courierRate)),company=total-courier;
  await env.DB.batch([
   env.DB.prepare("UPDATE orders SET distance_km=?,total_payment=?,price=?,courier_share=?,company_share=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(distance,total,total,courier,company,orderDistanceMatch[1]),
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,?,?,?)").bind(uid(),orderDistanceMatch[1],user.id,old.status,old.status,"Jarak dikoreksi "+Number(old.distance_km||0)+" → "+distance+" km; total "+total),
@@ -244,7 +244,7 @@ if(p==="/api/admin/orders/export"&&r.method==="GET"){
  const cols=["order_code","type","created_at","pickup_datetime","customer_name","customer_phone","customer_email","pickup_label","destination_label","distance_km","vehicle","passenger_count","item_type","item_weight_kg","recipient_name","recipient_phone","delivery_speed","payment_method","total_payment","courier_share","company_share","courier_rate_per_km","customer_rate_per_km","status","payment_status","courier_name","courier_phone","notes"];
  const esc=v=>'"'+String(v??"").replaceAll('"','""')+'"';
  const csv=[cols.join(","),...(data.results||[]).map(row=>cols.map(k=>esc(row[k])).join(","))].join("\r\n");
- return new Response("\uFEFF"+csv,{headers:{"content-type":"text/csv; charset=utf-8","content-disposition":"attachment; filename=HGDelivery_orders_"+(from||"all")+"_"+(to||"all")+".csv","cache-control":"no-store"}});
+ return new Response("\uFEFF"+csv,{headers:{"content-type":"text/csv; charset=utf-8","content-disposition":"attachment; filename=HGTrans_orders_"+(from||"all")+"_"+(to||"all")+".csv","cache-control":"no-store"}});
 }
 if(p==="/api/admin/dashboard"&&r.method==="GET"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
@@ -416,7 +416,7 @@ if(p==="/api/admin/pricing"&&r.method==="GET"){
 if(p==="/api/admin/pricing"&&r.method==="POST"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
  const b=await body(r),types=["RIDE_MOTOR","RIDE_CAR","SEND"];
- if(!types.includes(b?.service_type)||!Number.isSafeInteger(b.rate_per_km)||!Number.isSafeInteger(b.courier_rate_per_km)||!Number.isSafeInteger(b.minimum_price)||b.rate_per_km<0||b.rate_per_km>10000000||b.courier_rate_per_km<0||b.courier_rate_per_km>b.rate_per_km||b.minimum_price<0||b.minimum_price>100000000)return json({error:"Tarif customer/kurir tidak valid. Tarif kurir tidak boleh melebihi tarif customer."},400);
+ if(!types.includes(b?.service_type)||!Number.isSafeInteger(b.rate_per_km)||!Number.isSafeInteger(b.courier_rate_per_km)||!Number.isSafeInteger(b.minimum_price)||b.rate_per_km<0||b.rate_per_km>10000000||b.courier_rate_per_km<0||b.courier_rate_per_km>b.rate_per_km||b.rate_per_km%50!==0||b.courier_rate_per_km%50!==0||b.minimum_price<0||b.minimum_price>100000000)return json({error:"Tarif customer/kurir tidak valid. Tarif per km harus kelipatan Rp 50, dan tarif kurir tidak boleh melebihi tarif customer."},400);
  const id=uid();
  await env.DB.batch([
   env.DB.prepare("UPDATE pricing_rules SET active=0 WHERE service_type=? AND active=1").bind(b.service_type),
@@ -435,7 +435,7 @@ if(p==="/api/orders"&&r.method==="POST"){
  const same=(a,c)=>Math.abs(Number(a)-Number(c))<0.00001;
  if(!same(quote.pickup_lat,b.pickup_lat)||!same(quote.pickup_lng,b.pickup_lng)||!same(quote.destination_lat,b.destination_lat)||!same(quote.destination_lng,b.destination_lng))return json({error:"Lokasi berubah. Hitung ulang jarak rute."},409);
  const distance=Number(quote.distance_km);
- if(b.type==="SEND"&&(!String(b.item_type||"").trim()||!String(b.recipient_name||"").trim()||!String(b.recipient_phone||"").trim()))return json({error:"Jenis barang, nama penerima, dan nomor telepon penerima wajib diisi untuk HG Send."},400);
+ if(b.type==="SEND"&&(!String(b.item_type||"").trim()||!String(b.recipient_name||"").trim()||!String(b.recipient_phone||"").trim()))return json({error:"Jenis barang, nama penerima, dan nomor telepon penerima wajib diisi untuk HG Express."},400);
  if(b.type==="RIDE"&&(!Number.isInteger(Number(b.passenger_count))||Number(b.passenger_count)<1||Number(b.passenger_count)>4))return json({error:"Jumlah penumpang tidak valid."},400);
  if(typeof b.pickup_datetime!=="string"||!b.pickup_datetime.trim())return json({error:"Tanggal dan jam penjemputan wajib diisi."},400);
  const name=typeof b.customer_name==="string"&&b.customer_name.trim()?b.customer_name.trim():user.name;
@@ -450,13 +450,14 @@ if(p==="/api/orders"&&r.method==="POST"){
  const rate=Number(pricing?.rate_per_km??(serviceKey==="RIDE_CAR"?3500:serviceKey==="SEND"?2000:1500));
  const courierRate=Number(pricing?.courier_rate_per_km??1000);
  const minimum=Number(pricing?.minimum_price??(b.type==="SEND"?6000:5000));
- const total=Math.max(minimum,Math.round(distance*rate));
+ const total=Math.ceil(Math.max(minimum,distance*rate)/100)*100;
  const courier=Math.min(total,Math.round(distance*courierRate)),company=total-courier;
- const speed=b.type==="SEND"?(String(b.delivery_speed||"SAME_DAY").toUpperCase().replaceAll(" ","_")==="KILAT"?"KILAT":"SAME_DAY"):null;
+ const level=b.type==="SEND"?(["REGULAR","SAMEDAY","INSTANT"].includes(b.service_level)?b.service_level:String(b.delivery_speed||"").toUpperCase()==="KILAT"?"INSTANT":String(b.delivery_speed||"").toUpperCase()==="SAME_DAY"?"SAMEDAY":"REGULAR"):null;
+ const speed=level==="INSTANT"?"KILAT":level==="SAMEDAY"?"SAME_DAY":null;
  const oid=uid();
  const jakartaParts=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",year:"2-digit",month:"2-digit"}).formatToParts(new Date());
  const yy=jakartaParts.find(x=>x.type==="year")?.value,mm=jakartaParts.find(x=>x.type==="month")?.value;
- const prefix=(b.type==="RIDE"?"HGR":"HGS")+yy+mm,pad=b.type==="RIDE"?5:4;
+ const prefix=(b.type==="RIDE"?"HGR":"HGE")+yy+mm,pad=b.type==="RIDE"?5:4;
  let code=null,inserted=false;
  for(let attempt=0;attempt<5&&!inserted;attempt++){
   const next=await env.DB.prepare("SELECT COALESCE(MAX(CAST(substr(order_code,8) AS INTEGER)),0)+1 AS n FROM orders WHERE order_code LIKE ?").bind(prefix+"%").first();
@@ -480,7 +481,7 @@ if(p==="/api/orders"&&r.method==="POST"){
  }
  if(!inserted)return json({error:"Gagal membuat nomor order. Silakan coba kembali."},409);
  await env.DB.batch([
-  env.DB.prepare("UPDATE orders SET courier_rate_per_km=?,customer_rate_per_km=?,minimum_price=?,created_by_id=? WHERE id=?").bind(courierRate,rate,minimum,user.id,oid),
+  env.DB.prepare("UPDATE orders SET courier_rate_per_km=?,customer_rate_per_km=?,minimum_price=?,created_by_id=?,service_level=? WHERE id=?").bind(courierRate,rate,minimum,user.id,level,oid),
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,to_status,note) VALUES(?,?,?,'NEW_ORDER','Order dibuat')").bind(uid(),oid,user.id),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_CREATED','ORDER',?,?)").bind(uid(),user.id,oid,"Order "+code+" dibuat oleh "+user.role)
  ]);

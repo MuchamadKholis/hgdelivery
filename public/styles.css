@@ -426,3 +426,15 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .cp-pill{background:var(--brand-50);color:var(--brand-700);border:1px solid var(--brand-100);font-size:10.5px;margin-left:4px}
 .wa-recipient-dialog select+select{margin-top:8px}
 .cp-hint{margin:10px 0 0;font-size:12.5px}
+
+/* ---------- QRIS ---------- */
+.qris-dialog{width:min(420px,calc(100vw - 24px));border:0;border-radius:var(--r-xl);padding:20px;box-shadow:var(--sh-2)}
+.qris-dialog::backdrop{background:rgba(10,30,20,.55)}
+.qris-head h3{margin:0}
+.qris-head p{margin:2px 0 0}
+.qris-amount{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 10px;padding:10px 14px;border-radius:10px;background:var(--brand-50)}
+.qris-amount small{color:var(--muted);font-weight:600}
+.qris-amount b{font-size:20px;font-variant-numeric:tabular-nums}
+.qris-img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:#fff}
+.qris-note{font-size:12.5px;margin:10px 0 4px}
+.qris-download{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:10px 16px;border-radius:10px}

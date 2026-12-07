@@ -18,7 +18,7 @@ async function exportOrders(){
  const from=$("#filterDateFrom").value,to=$("#filterDateTo").value,service=$("#filterService").value,status=$("#filterStatus").value;
  const params=new URLSearchParams();if(from)params.set("from",from);if(to)params.set("to",to);if(service!=="ALL")params.set("type",service);if(status!=="ALL")params.set("status",status);
  try{const res=await fetch("/api/admin/orders/export?"+params.toString(),{credentials:"same-origin"});if(!res.ok){const data=await res.json().catch(()=>({}));throw Error(data.error||"Export gagal")}
- const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="HGDelivery_Orders_"+(from||"all")+"_"+(to||"all")+".csv";document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);msg.textContent="Export berhasil diunduh.";
+ const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="HGTrans_Orders_"+(from||"all")+"_"+(to||"all")+".csv";document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);msg.textContent="Export berhasil diunduh.";
  }catch(e){msg.textContent=e.message}
 }
 async function loadDashboard(){const root=$("#dashboardMetrics");try{const d=await api("/api/admin/dashboard"),m=d.metrics;root.replaceChildren();const items=[["Total order",m.total_orders],["Perlu ditinjau",m.waiting_orders],["Sedang berjalan",m.active_orders],["Selesai",m.completed_orders],["Kurir aktif",m.active_couriers],["Customer aktif",m.active_customers],["Total pendapatan",rupiah(m.total_revenue)],["Bayar kurir",rupiah(m.courier_payout)],["Bersih perusahaan",rupiah(m.company_net)]];items.forEach(([label,value])=>{const card=document.createElement("div");card.className="metric";const name=document.createElement("small");name.textContent=label;const number=document.createElement("strong");number.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value??"0");card.append(name,number);root.append(card)})}catch(e){root.textContent="Ringkasan dashboard belum dapat dimuat: "+e.message}}
@@ -95,7 +95,7 @@ function rupiah(n){return "Rp "+Math.round(Number(n)||0).toLocaleString("id-ID")
 function updateFare(){
  const type=$("#serviceTypeInput").value,vehicle=$("#vehicleTypeInput").value,km=routeKm;
  const key=type==="SEND"?"SEND":vehicle==="Mobil"?"RIDE_CAR":"RIDE_MOTOR",rule=publicPricing[key]||{},rate=Number(rule.rate_per_km??(type==="SEND"?2000:vehicle==="Mobil"?3500:1500)),minimum=Number(rule.minimum_price??(type==="SEND"?6000:5000));
- const total=km>0?Math.max(minimum,Math.round(km*rate)):0;
+ const total=km>0?Math.ceil(Math.max(minimum,km*rate)/100)*100:0;
  $("#fareServiceLabel").textContent=type==="SEND"?"TARIF HG SEND":"TARIF HG RIDE";$("#customerNameLabel").textContent=type==="SEND"?"Nama Pengirim *":"Nama Pemesan / Penumpang *";
  $("#fareRateLabel").textContent=rupiah(rate)+" / km";
  $("#fareTotalDisplay").textContent=rupiah(total);
@@ -187,7 +187,7 @@ function adminActions(o,couriers,waText,patch){
   const rate=Number(o.customer_rate_per_km||0)||Math.round(oldTotal/Math.max(oldKm,0.1)),min=Number(o.minimum_price||0);
   const inp=el("input");inp.type="number";inp.min="0.1";inp.max="1000";inp.step="0.1";inp.value=oldKm;field(f,"Jarak (km)",inp);
   const prev=el("p","fare-preview");f.append(prev);
-  const calc=()=>{const km=Number(inp.value);if(!(km>0)){prev.textContent="Masukkan jarak yang valid.";return}const t=Math.max(min,Math.round(km*rate));prev.textContent="Tarif: "+rupiah(oldTotal)+" → "+rupiah(t)+(t!==oldTotal?(t>oldTotal?" (+":" (−")+rupiah(Math.abs(t-oldTotal))+")":"")};inp.oninput=calc;calc();
+  const calc=()=>{const km=Number(inp.value);if(!(km>0)){prev.textContent="Masukkan jarak yang valid.";return}const t=Math.ceil(Math.max(min,km*rate)/100)*100;prev.textContent="Tarif: "+rupiah(oldTotal)+" → "+rupiah(t)+(t!==oldTotal?(t>oldTotal?" (+":" (−")+rupiah(Math.abs(t-oldTotal))+")":"")};inp.oninput=calc;calc();
   btn(f,"Simpan jarak","primary compact",x=>{const km=Number(inp.value);if(!(km>0&&km<=1000))return alert("Jarak harus 0,1 – 1.000 km.");patch(x,url("/distance"),{distance_km:km})});
  }));
  if(canMove)btn(menu,"Batalkan order","danger-ghost compact",b=>open(b,f=>{
@@ -197,6 +197,28 @@ function adminActions(o,couriers,waText,patch){
  return box;
 }
 
+
+const VEHICLE_NAME={Motor:"Bike",Mobil:"Car"};
+const LEVEL_NAME={REGULAR:"Regular",SAMEDAY:"Sameday (maks 24 jam)",INSTANT:"Instant (maks 6 jam)"};
+function vehicleName(v){return VEHICLE_NAME[v]||v||"Bike"}
+function levelName(o){return LEVEL_NAME[o.service_level]||(o.delivery_speed==="KILAT"?LEVEL_NAME.INSTANT:o.delivery_speed==="SAME_DAY"?LEVEL_NAME.SAMEDAY:LEVEL_NAME.REGULAR)}
+function serviceName(o){return o.type==="RIDE"?"HG Ride "+vehicleName(o.vehicle):"HG Express · "+levelName(o)}
+function pickupTemplate(o,kind){
+ const nama=(o.customer_name||"").trim()||"Customer",kurir=me?.name||"kurir",jadwal=String(o.pickup_datetime||"-").replace("T"," "),layanan=serviceName(o);
+ if(kind==="arrived")return["Halo Kak "+nama+" 👋","Saya *"+kurir+"*, kurir HGTrans untuk order *"+o.order_code+"*.","","Saya *sudah sampai* di lokasi jemput:","📍 "+o.pickup_label,"",o.type==="RIDE"?"Mohon ditemui di titik jemput ya, Kak.":"Mohon serahkan barangnya ya, Kak.","Terima kasih 🙏"].join("\n");
+ return["Halo Kak "+nama+" 👋","Saya *"+kurir+"*, kurir HGTrans untuk order *"+o.order_code+"* ("+layanan+").","","Saya sedang *menuju lokasi jemput*:","📍 "+o.pickup_label,"🕒 Jadwal jemput: "+jadwal,o.type==="RIDE"?"🏁 Tujuan: "+o.destination_label:"📦 Barang: "+(o.item_type||"-")+" → "+(o.recipient_name||"penerima")+", "+o.destination_label,"",o.type==="RIDE"?"Mohon bersiap di titik jemput ya, Kak.":"Mohon siapkan barangnya ya, Kak.","Kalau ada patokan tambahan, balas pesan ini saja. Terima kasih 🙏"].join("\n");
+}
+function openQris(o){
+ const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
+ const dlg=el("dialog","qris-dialog"),total=o.total_payment||o.price||0;
+ const head=el("div","qris-head");head.append(el("h3",null,"Bayar dengan QRIS"),el("p","muted","Order "+o.order_code));
+ const amount=el("div","qris-amount");amount.append(el("small",null,"Total yang dibayar"),el("b",null,rupiah(total)));
+ const img=el("img","qris-img");img.src="/qris-hgtrans.png";img.alt="QRIS Healthy Go Delivery";img.width=600;img.height=834;
+ const note=el("p","muted qris-note","Scan dengan aplikasi bank atau e-wallet, lalu masukkan nominal sesuai total di atas. Setelah membayar, simpan bukti transfer. Status order akan diperbarui admin setelah pembayaran dicek.");
+ const actions=el("div","wa-dialog-actions"),close=el("button","ghost","Tutup"),dl=el("a","primary qris-download","Unduh QRIS");close.type="button";close.onclick=()=>dlg.close();
+ dl.href="/qris-hgtrans.png";dl.download="QRIS-HGTrans-"+o.order_code+".png";
+ actions.append(close,dl);dlg.append(head,amount,img,note,actions);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.addEventListener("click",e=>{if(e.target===dlg)dlg.close()});dlg.showModal();
+}
 let cpContactsCache=null;
 async function cpContacts(){if(cpContactsCache)return cpContactsCache;try{const d=await api("/api/contacts");cpContactsCache=d.admins||[]}catch{cpContactsCache=[]}return cpContactsCache}
 async function openWaDialog(o,couriers,text){
@@ -206,16 +228,17 @@ async function openWaDialog(o,couriers,text){
  const admins=me.role==="ADMIN"?[]:await cpContacts();
  const dlg=el("dialog","wa-recipient-dialog"),title=el("h3",null,"Kirim WhatsApp ke"),hint=el("p","muted","Pilih penerima pesan.");
  const target=el("select");target.setAttribute("aria-label","Penerima WhatsApp");opts.forEach(([v,t])=>target.add(new Option(t,v)));
+ const tplSel=el("select");tplSel.setAttribute("aria-label","Template pesan");[["pickup","Template: sedang menuju lokasi jemput"],["arrived","Template: sudah sampai di lokasi jemput"],["detail","Detail order (tanpa template)"]].forEach(([v,t])=>tplSel.add(new Option(t,v)));tplSel.hidden=true;
  const cpSel=el("select");cpSel.setAttribute("aria-label","Pilih admin");admins.forEach(a=>cpSel.add(new Option(a.name+" · "+a.phone,a.id)));cpSel.hidden=true;
- const desc=()=>{const v=target.value;cpSel.hidden=!(v==="admin"&&admins.length>1);
+ const desc=()=>{const v=target.value;cpSel.hidden=!(v==="admin"&&admins.length>1);tplSel.hidden=!(me.role==="COURIER"&&v==="customer");
   hint.textContent=v==="other"?"WhatsApp akan dibuka agar kamu bisa memilih kontak atau grup tujuan.":v==="admin"?(admins.length?(admins.length>1?"Pilih admin yang dituju.":"Ke admin "+admins[0].name+"."):"Belum ada nomor admin yang ditetapkan sebagai kontak. Pilih Lainnya atau hubungi admin."):v==="courier"?(courierPhone?"Ke kurir "+(o.courier_name||"")+".":"Kurir belum ditugaskan."):(o.customer_phone?"Ke "+(o.customer_name||"customer")+" ("+o.customer_phone+").":"Nomor customer belum tersedia.")};
  target.onchange=desc;desc();
  const actions=el("div","wa-dialog-actions"),cancel=el("button","ghost","Batal"),go=el("button","primary","Lanjut ke WhatsApp");cancel.type=go.type="button";cancel.onclick=()=>dlg.close();
  go.onclick=()=>{const v=target.value;if(v==="other"){window.open("https://wa.me/?text="+encodeURIComponent(text),"_blank","noopener");dlg.close();return}
   const phone=v==="admin"?(admins.length>1?(admins.find(a=>a.id===cpSel.value)||{}).phone:admins[0]?.phone):v==="courier"?courierPhone:o.customer_phone;
   if(!waNumber(phone)){alert(v==="admin"?"Belum ada nomor admin yang ditetapkan sebagai kontak.":v==="courier"?"Nomor HP kurir belum tersedia atau kurir belum ditugaskan.":"Nomor HP customer belum tersedia.");return}
-  bukaWA(phone,text);dlg.close()};
- actions.append(cancel,go);dlg.append(title,hint,target,cpSel,actions);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();
+  bukaWA(phone,me.role==="COURIER"&&v==="customer"&&tplSel.value!=="detail"?pickupTemplate(o,tplSel.value):text);dlg.close()};
+ actions.append(cancel,go);dlg.append(title,hint,target,tplSel,cpSel,actions);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();
 }
 let ordersRenderSequence=0;
 async function loadOrders(){
@@ -242,11 +265,12 @@ async function loadOrders(){
    const sum=document.createElement("summary");sum.textContent=me.role==="ADMIN"?"Detail & tindakan":"Lihat detail";details.append(sum);
    const body=document.createElement("div");body.className="order-detail-body";const grid=document.createElement("div");grid.className="order-info-grid";
    const info=(name,value)=>{const x=document.createElement("div"),a=document.createElement("small"),b=document.createElement("span");a.textContent=name;b.textContent=value||"—";x.append(a,b);grid.append(x)};
-   info("Layanan",o.type==="RIDE"?"HG Ride":"HG Send");info("Jadwal",String(o.pickup_datetime||"").replace("T"," "));info("No. HP",o.customer_phone);info("Penerima",o.recipient_name);info("Jemput",o.pickup_label);info("Tujuan",o.destination_label);info("Jarak",Number(o.distance_km||0).toFixed(1)+" km");if(me.role!=="CUSTOMER")info("Tarif customer",rupiah(o.total_payment||o.price||0));if(me.role==="COURIER")info("Pendapatan kurir",rupiah(o.courier_share||0));if(me.role==="CUSTOMER")info("Total bayar",rupiah(o.total_payment||o.price||0));info("Metode bayar",o.payment_method);info("Dibuat",o.created_at?new Date(o.created_at+"Z").toLocaleString("id-ID"):"—");
+   info("Layanan",serviceName(o));info("Jadwal",String(o.pickup_datetime||"").replace("T"," "));info("No. HP",o.customer_phone);info("Penerima",o.recipient_name);info("Jemput",o.pickup_label);info("Tujuan",o.destination_label);info("Jarak",Number(o.distance_km||0).toFixed(1)+" km");if(me.role!=="CUSTOMER")info("Tarif customer",rupiah(o.total_payment||o.price||0));if(me.role==="COURIER")info("Pendapatan kurir",rupiah(o.courier_share||0));if(me.role==="CUSTOMER")info("Total bayar",rupiah(o.total_payment||o.price||0));info("Metode bayar",o.payment_method);info("Dibuat",o.created_at?new Date(o.created_at+"Z").toLocaleString("id-ID"):"—");
    if(me.role==="ADMIN"){info("Bagian kurir",rupiah(o.courier_share||0));info("Bersih perusahaan",rupiah(o.company_share||0))}if(o.notes)info("Catatan",o.notes);body.append(grid);
-   const waLines=o.type==="RIDE"?["*HGRIDE — DETAIL ORDER*","Order No: *"+o.order_code+"*","Customer: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Jadwal: "+(o.pickup_datetime||"-"),"Kendaraan: "+(o.vehicle||"Motor")+" ("+(o.passenger_count||1)+" org)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jarak: "+o.distance_km+" km","Total Argo: *"+rupiah(o.total_payment||o.price)+"* ("+(o.payment_method||"Individual")+")",o.notes?"Catatan: "+o.notes:""]:["*HGSEND — DETAIL ORDER*","Pengirim: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Penerima: "+(o.recipient_name||"-")+" ("+(o.recipient_phone||"-")+")","Barang: "+(o.item_type||"-")+" ("+(o.item_weight_kg||"-")+" kg)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jadwal: "+(o.pickup_datetime||"-"),"Jarak: "+o.distance_km+" km","Total Argo: "+rupiah(o.total_payment||o.price||0)];
+   const waLines=o.type==="RIDE"?["*HG RIDE — DETAIL ORDER*","Order No: *"+o.order_code+"*","Customer: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Jadwal: "+(o.pickup_datetime||"-"),"Kendaraan: "+vehicleName(o.vehicle)+" ("+(o.passenger_count||1)+" org)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jarak: "+o.distance_km+" km","Total Argo: *"+rupiah(o.total_payment||o.price)+"* ("+(o.payment_method||"Individual")+")",o.notes?"Catatan: "+o.notes:""]:["*HG EXPRESS — DETAIL ORDER*","Order No: *"+o.order_code+"*","Jenis layanan: "+levelName(o),"Pengirim: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Penerima: "+(o.recipient_name||"-")+" ("+(o.recipient_phone||"-")+")","Barang: "+(o.item_type||"-")+" ("+(o.item_weight_kg||"-")+" kg)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jadwal: "+(o.pickup_datetime||"-"),"Jarak: "+o.distance_km+" km","Total Argo: "+rupiah(o.total_payment||o.price||0)];
    const wa=line(body);wa.classList.add("wa-actions");button(wa,"Salin teks","secondary",async b=>{try{await navigator.clipboard.writeText(waLines.filter(Boolean).join("\n"));b.textContent="Tersalin ✓"}catch{alert("Tidak dapat menyalin teks.")}});
    const send=document.createElement("button");send.type="button";send.className="secondary";send.textContent="Kirim WhatsApp";send.onclick=()=>openWaDialog(o,couriers,waLines.filter(Boolean).join("\n"));wa.append(send);
+   if(me.role==="CUSTOMER"&&!["SUCCESS","CANCEL"].includes(o.status)){const pay=document.createElement("button");pay.type="button";pay.className="primary";pay.textContent="Bayar (QRIS)";pay.onclick=()=>openQris(o);wa.append(pay)}
    if(me.role==="ADMIN")body.append(adminActions(o,couriers,waLines.filter(Boolean).join("\n"),patch));
    const proof=document.createElement("div");proof.className="proof-box";const pt=document.createElement("b");pt.textContent="Foto bukti";proof.append(pt);const list=document.createElement("div");list.className="proof-list";list.textContent="Memuat bukti…";proof.append(list);body.append(proof);
    fetch("/api/orders/"+encodeURIComponent(o.id)+"/proofs",{credentials:"same-origin"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Gagal memuat bukti");list.replaceChildren();if(!d.proofs?.length){list.textContent="Belum ada foto bukti.";return}d.proofs.forEach(pr=>{const item=document.createElement("div");item.className="proof-item";const url="/api/proofs/"+encodeURIComponent(pr.id),img=document.createElement("img");img.src=url;img.alt=pr.label||"Bukti pembayaran";img.loading="lazy";img.onclick=()=>{let dlg=document.querySelector("#proofLightbox");if(!dlg){dlg=document.createElement("dialog");dlg.id="proofLightbox";dlg.className="proof-lightbox";dlg.innerHTML='<form method="dialog"><button class="ghost">Close ✕</button></form><img alt="Foto bukti">';document.body.append(dlg);dlg.addEventListener("click",e=>{if(e.target===dlg)dlg.close()})}dlg.querySelector("img").src=url;dlg.showModal()};const cap=document.createElement("span");cap.textContent=(pr.label||"Bukti")+" · "+new Date(pr.created_at+"Z").toLocaleString("id-ID");item.append(img,cap);list.append(item)})}).catch(e=>{list.textContent=e.message});
@@ -376,7 +400,7 @@ async function loadPricing(){
  try{
   const d=await api("/api/admin/pricing"),root=$("#pricingList");window.adminPricing={};(d.rules||[]).forEach(r=>window.adminPricing[r.service_type]=r);updateFare();root.replaceChildren();
   if(!d.rules.length){root.innerHTML='<div class="empty">Belum ada tarif aktif.</div>';return}
-  d.rules.forEach(r=>{const el=document.createElement("article");el.className="order";const b=document.createElement("b");b.textContent=({RIDE_MOTOR:"HG Ride Motor",RIDE_CAR:"HG Ride Mobil",SEND:"HG Send"})[r.service_type]||r.service_type;const p=document.createElement("p");p.textContent="Customer Rp "+Number(r.rate_per_km).toLocaleString("id-ID")+"/km · Kurir Rp "+Number(r.courier_rate_per_km||0).toLocaleString("id-ID")+"/km · Minimum Rp "+Number(r.minimum_price).toLocaleString("id-ID");el.append(b,p);root.append(el)})
+  d.rules.forEach(r=>{const el=document.createElement("article");el.className="order";const b=document.createElement("b");b.textContent=({RIDE_MOTOR:"HG Ride Bike",RIDE_CAR:"HG Ride Car",SEND:"HG Express"})[r.service_type]||r.service_type;const p=document.createElement("p");p.textContent="Customer Rp "+Number(r.rate_per_km).toLocaleString("id-ID")+"/km · Kurir Rp "+Number(r.courier_rate_per_km||0).toLocaleString("id-ID")+"/km · Minimum Rp "+Number(r.minimum_price).toLocaleString("id-ID");el.append(b,p);root.append(el)})
  }catch(e){$("#pricingList").textContent=e.message}
 }
 $("#pricingForm").onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.rate_per_km=Number(v.rate_per_km);v.courier_rate_per_km=Number(v.courier_rate_per_km);v.minimum_price=Number(v.minimum_price);const msg=$("#pricingMessage");msg.textContent="";try{await api("/api/admin/pricing",{method:"POST",body:JSON.stringify(v)});msg.textContent="Tarif berhasil disimpan.";await loadPricing();e.target.reset();$("#pricingForm").hidden=true}catch(x){msg.textContent=x.message}};

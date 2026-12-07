@@ -1,4 +1,4 @@
-// Pencarian alamat HGDelivery
+// Pencarian alamat HGTrans
 // Urutan: lokasi tersimpan (preset) & riwayat order -> Geoapify -> Photon + Nominatim (cadangan)
 // Termasuk: rapikan format alamat Indonesia, coba ulang bertahap, cache 7 hari,
 // dan baca link Google Maps / koordinat yang ditempel customer.
@@ -6,7 +6,7 @@
 const JABO = { minLon: 106.35, minLat: -6.80, maxLon: 107.20, maxLat: -5.95 };
 const CENTER = { lon: 106.80, lat: -6.25 };
 const ID_BOUNDS = { minLat: -11.5, maxLat: 6.5, minLon: 94.5, maxLon: 141.5 };
-const UA = "HGDelivery/1.1 (address search)";
+const UA = "HGTrans/1.1 (address search)";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }

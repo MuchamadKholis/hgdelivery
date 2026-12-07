@@ -1,6 +1,6 @@
-# Cloudflare setup — HGDelivery
+# Cloudflare setup — HGTrans
 
-HGDelivery uses Cloudflare Workers for the API and static frontend, D1 for relational data, and a private Google Drive folder for delivery proof photos. **R2 is not required.**
+HGTrans uses Cloudflare Workers for the API and static frontend, D1 for relational data, and a private Google Drive folder for delivery proof photos. **R2 is not required.**
 
 ## 1. Requirements
 
@@ -42,7 +42,7 @@ Never paste secret values into chat, Git, frontend JavaScript, or screenshots. T
 
 ## 5. Free route estimate (optional)
 
-HGDelivery can use the OpenRouteService free Standard API for road-distance estimates. Create a free account and API key at [OpenRouteService](https://openrouteservice.org/plans/). The free Standard plan currently lists up to 2,000 directions requests per day and 40 per minute. Limits can change, so check the provider's current quota before use. It requires a free account/API key, but does not use Google Maps billing or a paid Google Cloud project.
+HGTrans can use the OpenRouteService free Standard API for road-distance estimates. Create a free account and API key at [OpenRouteService](https://openrouteservice.org/plans/). The free Standard plan currently lists up to 2,000 directions requests per day and 40 per minute. Limits can change, so check the provider's current quota before use. It requires a free account/API key, but does not use Google Maps billing or a paid Google Cloud project.
 
 Store the key only as a Worker secret:
 
