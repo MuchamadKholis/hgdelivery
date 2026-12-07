@@ -56,7 +56,7 @@ async function computeRoute(key, b, travelMode) {
   };
 }
 
-// Motor & HG Send pakai rute roda dua; mobil pakai rute mobil. Kalau roda dua tidak tersedia, coba rute mobil.
+// Bike & HG Express pakai rute roda dua; Car pakai rute mobil. Kalau roda dua tidak tersedia, coba rute mobil.
 export async function googleRoute(env, b) {
   const key = String(env.GOOGLE_MAPS_SERVER_KEY || env.GOOGLE_MAPS_BROWSER_KEY || "").trim();
   if (!key) return null;

@@ -35,7 +35,7 @@ Run only in a disposable test environment with non-production accounts and order
 
 ## Pricing configuration
 1. Sign in as ADMIN and open Tarif.
-2. Save active rates for HG Ride Motor, HG Ride Mobil, and HG Send.
+2. Save active rates for HG Ride Bike, HG Ride Car, and HG Express (per-km rates in multiples of Rp 50).
 3. Confirm the active values are displayed after refresh.
 4. Confirm a non-admin cannot read or change pricing.
 5. Confirm each update is recorded in the audit log.

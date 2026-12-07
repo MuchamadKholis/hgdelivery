@@ -44,7 +44,7 @@ async function kirimCallMeBot(rcp, text) {
   u.search = new URLSearchParams({ phone: "+" + nomorWA(rcp.phone), text: text.slice(0, 1500), apikey: rcp.apikey }).toString();
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
   try {
-    const r = await fetch(u.toString(), { signal: ctl.signal, headers: { "User-Agent": "HGDelivery/1.1 (order notify)" } });
+    const r = await fetch(u.toString(), { signal: ctl.signal, headers: { "User-Agent": "HGTrans/1.1 (order notify)" } });
     const body = (await r.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
     const gagal = !r.ok || /invalid|error|not (allowed|activated)|wrong/i.test(body);
     return { ok: !gagal, msg: gagal ? (body || "HTTP " + r.status) : "Terkirim" };
@@ -71,11 +71,11 @@ export async function notifyNewOrder(env, o, origin) {
   const c = await bacaConfig(env);
   if (!c.enabled || !c.recipients.some(x => x.active !== false && x.apikey)) return;
   const lines = [
-    "🔔 *ORDER BARU — " + (o.type === "RIDE" ? "HG RIDE" : "HG SEND") + "*",
+    "🔔 *ORDER BARU — " + (o.type === "RIDE" ? "HG RIDE" : "HG EXPRESS") + "*",
     "No: *" + o.order_code + "*",
     "Pemesan: " + (o.customer_name || "-") + (o.customer_phone ? " (" + o.customer_phone + ")" : ""),
     "Jadwal: " + String(o.pickup_datetime || "-").replace("T", " "),
-    o.type === "RIDE" ? "Kendaraan: " + (o.vehicle || "Motor") + " · " + (o.passenger_count || 1) + " org" : "Barang: " + (o.item_type || "-") + " → " + (o.recipient_name || "-"),
+    o.type === "RIDE" ? "Kendaraan: " + (o.vehicle === "Mobil" ? "Car" : "Bike") + " · " + (o.passenger_count || 1) + " org" : "Barang: " + (o.item_type || "-") + " → " + (o.recipient_name || "-"),
     "Jemput: " + o.pickup_label,
     "Tujuan: " + o.destination_label,
     "Jarak: " + Number(o.distance_km || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + " km · Total: " + rupiah(o.total),
@@ -118,7 +118,7 @@ export async function handleNotifyAdmin(r, p, env, user, body) {
   if (p === "/api/admin/notify/test" && r.method === "POST") {
     const c = await bacaConfig(env);
     if (!c.recipients.some(x => x.active !== false && x.apikey)) return json({ error: "Belum ada nomor admin aktif. Tambah dan simpan dulu." }, 400);
-    const hasil = await kirimKeSemua(env, c, "✅ Tes notifikasi HGDelivery berhasil.\nNomor ini akan menerima pesan setiap ada order baru.");
+    const hasil = await kirimKeSemua(env, c, "✅ Tes notifikasi HGTrans berhasil.\nNomor ini akan menerima pesan setiap ada order baru.");
     return json({ ok: hasil.every(x => x.ok), results: hasil });
   }
   return json({ error: "Metode tidak didukung" }, 405);

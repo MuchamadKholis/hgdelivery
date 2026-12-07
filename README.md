@@ -1,4 +1,4 @@
-# HGDelivery
+# HGTrans (sebelumnya HGDelivery)
 
 Clean rebuild using plain HTML/CSS/JavaScript, Cloudflare Workers, D1 and private Google Drive storage for proof photos.
 
