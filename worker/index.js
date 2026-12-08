@@ -26,7 +26,9 @@ async function clearLoginLimit(env,email,ip){
   await env.DB.prepare("DELETE FROM auth_login_limits WHERE limit_key=?").bind(key).run();
 }
 const cookie=(v,n)=>"hg_session="+v+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age="+n;
-async function userFrom(r,env){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(!t)return null;return env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1").bind(await sha(t),new Date().toISOString()).first()}
+const ownerEmails=env=>String(env.OWNER_EMAIL||"").toLowerCase().split(/[,\s]+/).filter(Boolean);
+const isOwner=(env,u)=>u?.role==="ADMIN"&&ownerEmails(env).includes(String(u.email||"").toLowerCase());
+async function userFrom(r,env){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(!t)return null;const h=await sha(t),now=new Date().toISOString();let u;try{u=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.role,u.can_manage_pricing FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1").bind(h,now).first()}catch{u=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1").bind(h,now).first()}if(!u)return null;const owner=isOwner(env,u);u.is_owner=owner;u.can_manage_pricing=u.role==="ADMIN"&&(owner||Number(u.can_manage_pricing)===1);return u}
 
 const DRIVE_API="https://www.googleapis.com/drive/v3";
 async function googleAccessToken(env){
@@ -266,8 +268,8 @@ if(p==="/api/admin/summary"&&r.method==="GET"){
 }
 if(p==="/api/admin/users"&&r.method==="GET"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,courier_vehicle,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
- return json({users:d.results});
+ let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,courier_vehicle,can_manage_pricing,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
+ const owners=ownerEmails(env);return json({users:(d.results||[]).map(x=>({...x,is_owner:x.role==="ADMIN"&&owners.includes(String(x.email||"").toLowerCase())}))});
 }
 if(p==="/api/admin/users"&&r.method==="POST"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
@@ -329,6 +331,20 @@ if(deleteUserMatch&&r.method==="DELETE"){
 if(p==="/api/contacts"&&r.method==="GET"){
  try{const d=await env.DB.prepare("SELECT id,name,phone FROM users WHERE role='ADMIN' AND active=1 AND is_cp=1 AND phone IS NOT NULL AND TRIM(phone)<>'' ORDER BY name").all();return json({admins:d.results||[]})}
  catch(e){console.error("CONTACTS_FAILED",String(e));return json({admins:[]})}
+}
+const paMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/pricing-access$/);
+if(paMatch&&r.method==="PATCH"){
+ if(!user.is_owner)return json({error:"Hanya Pemilik yang bisa memberi atau mencabut izin Kelola Tarif."},403);
+ const b=await body(r),target=await env.DB.prepare("SELECT id,name,email,role FROM users WHERE id=?").bind(paMatch[1]).first();
+ if(!target)return json({error:"Pengguna tidak ditemukan"},404);
+ if(target.role!=="ADMIN")return json({error:"Izin tarif hanya untuk akun admin"},400);
+ if(isOwner(env,target))return json({error:"Pemilik selalu punya izin tarif."},400);
+ if(typeof b?.allow!=="boolean")return json({error:"Status izin tidak valid"},400);
+ await env.DB.batch([
+  env.DB.prepare("UPDATE users SET can_manage_pricing=? WHERE id=?").bind(b.allow?1:0,target.id),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,b.allow?"PRICING_ACCESS_GRANTED":"PRICING_ACCESS_REVOKED","USER",target.id,(b.allow?"Izin tarif diberikan: ":"Izin tarif dicabut: ")+target.name)
+ ]);
+ return json({ok:true});
 }
 const cpMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/cp$/);
 if(cpMatch&&r.method==="PATCH"){
@@ -418,6 +434,7 @@ if(p==="/api/admin/pricing"&&r.method==="GET"){
 }
 if(p==="/api/admin/pricing"&&r.method==="POST"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
+ if(!user.can_manage_pricing)return json({error:"Akun ini tidak punya izin mengubah tarif. Minta Pemilik memberi izin Kelola Tarif."},403);
  const b=await body(r),types=["RIDE_MOTOR","RIDE_CAR","SEND"];
  if(!types.includes(b?.service_type)||!Number.isSafeInteger(b.rate_per_km)||!Number.isSafeInteger(b.courier_rate_per_km)||!Number.isSafeInteger(b.minimum_price)||b.rate_per_km<0||b.rate_per_km>10000000||b.courier_rate_per_km<0||b.courier_rate_per_km>b.rate_per_km||b.rate_per_km%50!==0||b.courier_rate_per_km%50!==0||b.minimum_price<0||b.minimum_price>100000000)return json({error:"Tarif customer/kurir tidak valid. Tarif per km harus kelipatan Rp 50, dan tarif kurir tidak boleh melebihi tarif customer."},400);
  const id=uid();

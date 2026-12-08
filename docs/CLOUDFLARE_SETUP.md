@@ -66,6 +66,16 @@ wrangler.cmd secret put GEOAPIFY_API_KEY
 
 Tanpa secret ini, pencarian tetap jalan memakai Photon/Nominatim, tetapi hasilnya lebih sering kosong. Hasil pencarian disimpan di Cloudflare Cache selama 7 hari sehingga kuota lebih hemat. Customer juga bisa menempel link Google Maps (`maps.app.goo.gl/...`) atau koordinat (`-6.13, 106.74`) di kotak pencarian.
 
+## 4b. Pemilik & izin tarif
+
+Hanya **Pemilik** dan admin yang diberi izin **Kelola Tarif** yang bisa mengubah tarif. Pemilik ditentukan lewat secret (bisa lebih dari satu email, pisahkan dengan koma):
+
+```powershell
+wrangler.cmd secret put OWNER_EMAIL
+```
+
+Isi dengan email akun admin milik pemilik. Pemilik bisa memberi atau mencabut izin Kelola Tarif untuk admin lain di **Users → Admin**. Tanpa secret ini, tidak ada yang bisa mengubah tarif.
+
 ## 5a. Google Maps (opsional, disarankan)
 
 Kalau secret Google Maps diisi, aplikasi memakai **peta Google**, **pencarian alamat Google Places**, dan **jarak rute Google Routes**. Tanpa secret ini, aplikasi tetap memakai OpenStreetMap + Geoapify/Photon + OSRM. Kalau key ditolak Google, aplikasi otomatis kembali ke OpenStreetMap.

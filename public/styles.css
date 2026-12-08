@@ -481,3 +481,23 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .avail-grid .avail-total td.zero{color:var(--danger)}
 .avail-grid .avail-total .avail-name{background:var(--surface-2)}
 .veh-select.veh-unset{border-color:#f1c7c3;color:var(--danger)}
+
+/* kurir tersedia: jangan melebarkan halaman; kontrol berjejer */
+#settingsAvailability,#availabilityList{min-width:0;max-width:100%}
+.avail-scroll{max-width:100%;width:100%}
+.availability-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;align-items:end}
+.availability-tools .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;min-width:0}
+.availability-tools .pair .mini-field{min-width:0}
+.availability-tools .pair input{width:100%;min-width:0}
+.availability-tools .pair button{white-space:nowrap}
+.avail-grid .avail-group th.avail-name{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);background:var(--surface-2)}
+.avail-grid .avail-group td{background:var(--surface-2)}
+.avail-grid .avail-name{box-shadow:1px 0 0 var(--line)}
+@media (max-width:640px){.availability-tools{grid-template-columns:1fr}.avail-grid .avail-name{min-width:118px;max-width:150px;white-space:normal}.avail-grid th,.avail-grid td{padding:8px 7px}}
+.lock-note{margin:6px 0 0;font-size:12.5px;color:var(--ink-2);background:var(--surface-2);border-left:3px solid var(--warn);padding:6px 10px;border-radius:0 8px 8px 0}
+.tarif-pill{background:#fff4d6;color:#7a5600;border:1px solid #f0d58a;font-size:10.5px;margin-left:4px}
+/* tab Settings: bisa digeser di barisnya sendiri, tidak melebarkan halaman */
+.settings-tabs{display:flex;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.settings-tabs::-webkit-scrollbar{display:none}
+.settings-tabs button{flex:none;white-space:nowrap}
+#pricing{min-width:0;max-width:100%}
