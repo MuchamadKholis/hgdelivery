@@ -11,6 +11,18 @@ const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 
 const DAY = "date(datetime(o.created_at,'+7 hours'))";
 const SERVICE = "CASE WHEN o.type='SEND' THEN 'EXPRESS' WHEN o.vehicle='Mobil' THEN 'RIDE_CAR' ELSE 'RIDE_BIKE' END";
 
+function summarize(items) {
+  const dist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let sum = 0;
+  for (const x of items) { dist[x.rating] = (dist[x.rating] || 0) + 1; sum += Number(x.rating); }
+  return { count: items.length, avg: items.length ? Math.round(sum / items.length * 100) / 100 : null, dist, items };
+}
+function rangeOf(u) {
+  const to = u.searchParams.get("to") || todayWIB(), from = u.searchParams.get("from") || addDays(to, -29);
+  if (!isDay(from) || !isDay(to) || to < from) return { error: "Rentang tanggal tidak valid" };
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > 400) return { error: "Rentang terlalu panjang" };
+  return { from, to };
+}
 export async function handleAnalytics(r, p, u, env, user, body) {
   // ---- rating dari customer ----
   const rm = p.match(/^\/api\/orders\/([\w-]+)\/rating$/);
@@ -28,6 +40,50 @@ export async function handleAnalytics(r, p, u, env, user, body) {
       env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(), user.id, "ORDER_RATED", "ORDER", o.id, o.order_code + " · " + rating + " bintang")
     ]);
     return json({ ok: true });
+  }
+
+  // ---- rating untuk kurir (dirinya sendiri) ----
+  if (p === "/api/account/ratings" && r.method === "GET") {
+    if (user.role !== "COURIER") return json({ error: "Khusus kurir" }, 403);
+    const items = (await env.DB.prepare("SELECT o.order_code,o.type,o.vehicle,rt.rating,rt.comment,rt.created_at,o.customer_name FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.courier_id=? ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 300").bind(user.id).all()).results || [];
+    return json(summarize(items));
+  }
+  // ---- daftar rating untuk admin (bisa difilter bintang) + unduh CSV ----
+  if ((p === "/api/admin/ratings" || p === "/api/admin/ratings/export") && r.method === "GET") {
+    if (user.role !== "ADMIN") return json({ error: "Hanya admin" }, 403);
+    const q = rangeOf(u); if (q.error) return json({ error: q.error }, 400);
+    const star = Number(u.searchParams.get("rating") || 0), lim = p.endsWith("export") ? 5000 : Math.min(200, Number(u.searchParams.get("limit") || 50));
+    const courier = u.searchParams.get("courier_id");
+    let sql = "SELECT rt.created_at,o.order_code," + SERVICE + " service,o.customer_name,c.name courier_name,rt.rating,rt.comment FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + DAY + " BETWEEN ? AND ?";
+    const args = [q.from, q.to];
+    if (star >= 1 && star <= 5) { sql += " AND rt.rating=?"; args.push(star); }
+    if (courier) { sql += " AND rt.courier_id=?"; args.push(courier); }
+    sql += " ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT " + lim;
+    const items = (await env.DB.prepare(sql).bind(...args).all()).results || [];
+    if (p.endsWith("export")) {
+      const svc = { RIDE_BIKE: "HG Ride Bike", RIDE_CAR: "HG Ride Car", EXPRESS: "HG Express" };
+      const esc = v => { const t = String(v ?? ""); return /[",\n;]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+      const wib = t => t ? new Date(Date.parse(String(t).replace(" ", "T") + "Z") + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : "";
+      const rows = [["Tanggal rating (WIB)", "No. order", "Layanan", "Customer", "Kurir", "Bintang", "Komentar"], ...items.map(x => [wib(x.created_at), x.order_code, svc[x.service] || x.service, x.customer_name, x.courier_name, x.rating, x.comment])];
+      const csv = "﻿" + rows.map(rw => rw.map(esc).join(",")).join("\r\n");
+      return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=HGTrans_rating_" + q.from + "_" + q.to + (star ? "_" + star + "bintang" : "") + ".csv", "cache-control": "no-store" } });
+    }
+    return json({ from: q.from, to: q.to, rating: star || null, items });
+  }
+  // ---- detail kurir untuk popup dashboard ----
+  const cm = p.match(/^\/api\/admin\/couriers\/([\w-]+)\/detail$/);
+  if (cm && r.method === "GET") {
+    if (user.role !== "ADMIN") return json({ error: "Hanya admin" }, 403);
+    const q = rangeOf(u); if (q.error) return json({ error: q.error }, 400);
+    const c = await env.DB.prepare("SELECT id,name,phone,courier_vehicle vehicle,deleted_at IS NOT NULL AS deleted,active FROM users WHERE id=? AND role='COURIER'").bind(cm[1]).first();
+    if (!c) return json({ error: "Kurir tidak ditemukan" }, 404);
+    const [orders, ratings] = await Promise.all([
+      env.DB.prepare("SELECT o.id,o.order_code,o.created_at,o.pickup_datetime," + SERVICE + " service,o.status,o.total_payment,o.courier_share,o.customer_name,o.pickup_label,o.destination_label,rt.rating FROM orders o LEFT JOIN order_ratings rt ON rt.order_id=o.id WHERE o.courier_id=? AND " + DAY + " BETWEEN ? AND ? ORDER BY o.created_at DESC LIMIT 300").bind(c.id, q.from, q.to).all(),
+      env.DB.prepare("SELECT o.order_code,o.customer_name,rt.rating,rt.comment,rt.created_at FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.courier_id=? AND " + DAY + " BETWEEN ? AND ? ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 300").bind(c.id, q.from, q.to).all()
+    ]);
+    const os = orders.results || [], rs = summarize(ratings.results || []);
+    const done = os.filter(o => o.status === "SUCCESS");
+    return json({ from: q.from, to: q.to, courier: { ...c, deleted: !!c.deleted }, summary: { orders: os.filter(o => o.status !== "CANCEL").length, completed: done.length, cancelled: os.filter(o => o.status === "CANCEL").length, earnings: done.reduce((a, o) => a + Number(o.courier_share || 0), 0), avg: rs.avg, count: rs.count }, orders: os, ratings: rs });
   }
 
   // ---- data dashboard admin ----
