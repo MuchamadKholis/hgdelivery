@@ -1,6 +1,7 @@
 import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
 import{notifyNewOrder,handleNotifyAdmin}from"./notify.js";
 import{mapsConfig,googleRoute}from"./google.js";
+import{handleCouriers,validatePreferredCourier,vehicleMismatch}from"./couriers.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -265,7 +266,7 @@ if(p==="/api/admin/summary"&&r.method==="GET"){
 }
 if(p==="/api/admin/users"&&r.method==="GET"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
+ let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,courier_vehicle,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
  return json({users:d.results});
 }
 if(p==="/api/admin/users"&&r.method==="POST"){
@@ -360,10 +361,11 @@ if(activeMatch&&r.method==="PATCH"){
 const assignMatch=p.match(/^\/api\/orders\/([\w-]+)\/assign$/);
 if(assignMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const b=await body(r),courier=await env.DB.prepare("SELECT id,name FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
+ const b=await body(r),courier=await env.DB.prepare("SELECT id,name,courier_vehicle FROM users WHERE id=? AND role='COURIER' AND active=1").bind(b?.courierId).first();
  if(!courier)return json({error:"Pilih akun kurir aktif yang valid"},400);
- const order=await env.DB.prepare("SELECT id,courier_id,status FROM orders WHERE id=?").bind(assignMatch[1]).first();
+ const order=await env.DB.prepare("SELECT id,courier_id,status,type,vehicle FROM orders WHERE id=?").bind(assignMatch[1]).first();
  if(!order)return json({error:"Order tidak ditemukan"},404);
+ {const mm=vehicleMismatch(courier,order);if(mm)return json({error:mm},400)}
  if(!["NEW_ORDER","VERIFIED","RESCHEDULE","ON_TRIP"].includes(order.status))return json({error:"Kurir hanya dapat ditugaskan pada order yang belum menyelesaikan trip."},409);
  const previous=order.status;
  await env.DB.batch([
@@ -374,6 +376,7 @@ if(assignMatch&&r.method==="PATCH"){
  return json({ok:true,status:"ON_TRIP"});
 }
 {const nr=await handleNotifyAdmin(r,p,env,user,body);if(nr)return nr}
+{const cr=await handleCouriers(r,p,u,env,user,body);if(cr)return cr}
 if(p==="/api/config/maps"&&r.method==="GET")return mapsConfig(env);
 if(p==="/api/presets"&&r.method==="GET"){
  const d=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key LIKE 'preset_location:%' ORDER BY setting_key").all();
@@ -425,7 +428,7 @@ if(p==="/api/admin/pricing"&&r.method==="POST"){
  ]);
  return json({ok:true,id},201);
 }
-if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
+if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
 if(p==="/api/orders"&&r.method==="POST"){
  if(user.role!=="CUSTOMER"&&user.role!=="ADMIN")return json({error:"Hanya customer yang dapat membuat order"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];
@@ -446,6 +449,8 @@ if(p==="/api/orders"&&r.method==="POST"){
  if(name.length>100||phone.length>30||email.length>254)return json({error:"Data pemesan terlalu panjang."},400);
  const vehicle=b.type==="RIDE"?(["Motor","Mobil"].includes(b.vehicle)?b.vehicle:"Motor"):"Motor";
  const serviceKey=b.type==="RIDE"?(vehicle==="Mobil"?"RIDE_CAR":"RIDE_MOTOR"):"SEND";
+ let preferredCourierId=null;
+ if(b.type==="RIDE"&&typeof b.preferred_courier_id==="string"&&b.preferred_courier_id.trim()){const v=await validatePreferredCourier(env,b.preferred_courier_id.trim(),vehicle,b.pickup_datetime);if(v.error)return json({error:v.error},400);preferredCourierId=v.courier.id}
  const pricing=await env.DB.prepare("SELECT rate_per_km,minimum_price FROM pricing_rules WHERE service_type=? AND active=1 ORDER BY effective_from DESC LIMIT 1").bind(serviceKey).first();
  const rate=Number(pricing?.rate_per_km??(serviceKey==="RIDE_CAR"?3500:serviceKey==="SEND"?2000:1500));
  const courierRate=Number(pricing?.courier_rate_per_km??1000);
@@ -481,7 +486,7 @@ if(p==="/api/orders"&&r.method==="POST"){
  }
  if(!inserted)return json({error:"Gagal membuat nomor order. Silakan coba kembali."},409);
  await env.DB.batch([
-  env.DB.prepare("UPDATE orders SET courier_rate_per_km=?,customer_rate_per_km=?,minimum_price=?,created_by_id=?,service_level=? WHERE id=?").bind(courierRate,rate,minimum,user.id,level,oid),
+  env.DB.prepare("UPDATE orders SET courier_rate_per_km=?,customer_rate_per_km=?,minimum_price=?,created_by_id=?,service_level=?,preferred_courier_id=? WHERE id=?").bind(courierRate,rate,minimum,user.id,level,preferredCourierId,oid),
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,to_status,note) VALUES(?,?,?,'NEW_ORDER','Order dibuat')").bind(uid(),oid,user.id),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_CREATED','ORDER',?,?)").bind(uid(),user.id,oid,"Order "+code+" dibuat oleh "+user.role)
  ]);

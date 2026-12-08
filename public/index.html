@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261207-1">
+  <link rel="stylesheet" href="/styles.css?v=20261208-1">
 </head>
 <body>
   <header class="top">
@@ -81,6 +81,7 @@
 
       <!-- Dashboard -->
       <section id="dashboard" class="view">
+        <div id="availabilityBanner" class="availability-banner" hidden></div>
         <section id="dashboardMetrics" class="metrics admin-only" hidden aria-label="Ringkasan operasional"></section>
         <section id="roleDashboard" class="metrics" aria-label="Ringkasan akun"></section>
         <div id="dashboardSummary" class="metrics admin-only" hidden></div>
@@ -190,6 +191,10 @@
                   <label>Jumlah penumpang *
                     <select name="passenger_count"><option value="1">1 penumpang</option><option value="2">2 penumpang</option><option value="3">3 penumpang</option><option value="4">4 penumpang</option></select>
                   </label>
+                  <label id="preferredCourierGroup">Pilih kurir (opsional)
+                    <select name="preferred_courier_id" id="preferredCourierInput"><option value="">Biar admin yang pilihkan</option></select>
+                    <small id="preferredCourierHint" class="muted field-hint">Pilih tanggal jemput untuk melihat kurir yang tersedia.</small>
+                  </label>
                 </div>
                 <div id="sendFields" hidden>
                   <div class="formgrid">
@@ -224,6 +229,7 @@
           <button type="button" class="active" data-settings-tab="pricing">Tarif</button>
           <button type="button" data-settings-tab="presets">Lokasi Tersimpan</button>
           <button type="button" data-settings-tab="notify">Notifikasi WA</button>
+          <button type="button" data-settings-tab="availability">Kurir Tersedia</button>
         </div>
         <div id="settingsPricing" class="panel">
           <div class="section-head">
@@ -244,6 +250,19 @@
             <p id="pricingMessage" class="muted" role="status"></p>
           </form>
           <div id="pricingList" class="card-list"></div>
+        </div>
+        <div id="settingsAvailability" class="panel" hidden>
+          <div class="section-head">
+            <div><h2>Kurir Tersedia</h2><p class="muted">Centang kurir yang bisa bertugas pada tanggal ini. Hanya kurir yang dicentang yang muncul di pilihan customer HG Ride, sesuai kendaraannya.</p></div>
+          </div>
+          <div class="availability-tools">
+            <label class="mini-field">Tanggal<input id="availabilityDate" type="date"></label>
+            <button id="availabilityAll" type="button" class="ghost compact">Centang semua</button>
+            <button id="availabilityNone" type="button" class="ghost compact">Kosongkan</button>
+          </div>
+          <div id="availabilityList" class="availability-list"></div>
+          <div class="notify-actions"><button id="availabilitySave" type="button" class="primary">Simpan</button></div>
+          <p id="availabilityMessage" class="muted" role="status"></p>
         </div>
         <div id="settingsNotify" class="panel" hidden>
           <div class="section-head">
@@ -409,6 +428,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261207-1"></script>
+  <script src="/app.js?v=20261208-1"></script>
 </body>
 </html>
