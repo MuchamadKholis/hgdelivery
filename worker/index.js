@@ -151,9 +151,12 @@ if(proofUploadParts.length===5&&proofUploadParts[1]==="api"&&proofUploadParts[2]
  const webp=head.length>=12&&String.fromCharCode(...head.slice(0,4))==="RIFF"&&String.fromCharCode(...head.slice(8,12))==="WEBP";
  if(!((file.type==="image/jpeg"&&jpeg)||(file.type==="image/png"&&png)||(file.type==="image/webp"&&webp)))return json({error:"Isi file tidak sesuai dengan format gambar yang diizinkan"},415);
  if(order.status!=="ON_TRIP")return json({error:"Bukti hanya dapat diunggah saat status On Trip."},409);
- const meta=await uploadDriveProof(env,file,orderId),proofId=uid();
+ const proofId=uid();let provider="D1",objectKey="d1:"+proofId,chunks=[];
+ if(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET&&env.GOOGLE_REFRESH_TOKEN){try{const meta=await uploadDriveProof(env,file,orderId);provider="GOOGLE_DRIVE";objectKey=meta.id}catch(e){console.error("Drive upload gagal, simpan di D1:",String(e))}}
+ if(provider==="D1"){if(file.size>3*1024*1024)return json({error:"Foto terlalu besar (maks 3 MB). Coba foto ulang dengan resolusi lebih kecil."},413);const buf=new Uint8Array(await file.arrayBuffer()),CH=512*1024;for(let i=0;i*CH<buf.length;i++)chunks.push(env.DB.prepare("INSERT INTO proof_chunks(proof_id,idx,data) VALUES(?,?,?)").bind(proofId,i,buf.slice(i*CH,(i+1)*CH)))}
  await env.DB.batch([
-  env.DB.prepare("INSERT INTO order_proofs(id,order_id,uploaded_by,object_key,content_type,size_bytes,label) VALUES(?,?,?,?,?,?,?)").bind(proofId,orderId,user.id,meta.id,file.type,file.size,label),
+  env.DB.prepare("INSERT INTO order_proofs(id,order_id,uploaded_by,object_key,content_type,size_bytes,label,storage_provider,original_file_name) VALUES(?,?,?,?,?,?,?,?,?)").bind(proofId,orderId,user.id,objectKey,file.type,file.size,label,provider,String(file.name||"").slice(0,120)),
+  ...chunks,
   env.DB.prepare("UPDATE orders SET status='TRIP_COMPLETED',completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='ON_TRIP'").bind(orderId),
   env.DB.prepare("INSERT INTO order_events(id,order_id,actor_id,from_status,to_status,note) VALUES(?,?,?,'ON_TRIP','TRIP_COMPLETED',?)").bind(uid(),orderId,user.id,"Bukti pembayaran diunggah: "+label),
   env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'ORDER_PROOF_UPLOADED','ORDER',?,?)").bind(uid(),user.id,orderId,label+" · "+file.type+" · "+file.size+" bytes")
@@ -170,9 +173,10 @@ if(orderProofsMatch&&r.method==="GET"){
 }
 const proofParts=p.split("/");
 if(proofParts.length===4&&proofParts[1]==="api"&&proofParts[2]==="proofs"&&proofParts[3]&&r.method==="GET"){
- const proof=await env.DB.prepare("SELECT p.object_key,p.content_type,p.size_bytes,o.customer_id,o.courier_id FROM order_proofs p JOIN orders o ON o.id=p.order_id WHERE p.id=?").bind(proofParts[3]).first();
+ const proof=await env.DB.prepare("SELECT p.id,p.object_key,p.content_type,p.size_bytes,p.storage_provider,o.customer_id,o.courier_id FROM order_proofs p JOIN orders o ON o.id=p.order_id WHERE p.id=?").bind(proofParts[3]).first();
  if(!proof)return json({error:"Bukti tidak ditemukan"},404);
  if(user.role!=="ADMIN"&&proof.customer_id!==user.id&&proof.courier_id!==user.id)return json({error:"Tidak berhak melihat bukti ini"},403);
+ if(proof.storage_provider==="D1"){const rows=(await env.DB.prepare("SELECT data FROM proof_chunks WHERE proof_id=? ORDER BY idx").bind(proof.id).all()).results||[];if(!rows.length)return json({error:"Foto bukti tidak ditemukan"},404);const parts=rows.map(x=>x.data instanceof ArrayBuffer?new Uint8Array(x.data):new Uint8Array(x.data)),len=parts.reduce((a,b)=>a+b.length,0),out=new Uint8Array(len);let o=0;for(const pt of parts){out.set(pt,o);o+=pt.length}return new Response(out,{headers:{"content-type":proof.content_type,"content-length":String(len),"cache-control":"private, no-store","x-content-type-options":"nosniff","content-disposition":"inline"}})}
  const file=await driveRequest(env,"/files/"+encodeURIComponent(proof.object_key)+"?alt=media");
  if(!file.ok)return json({error:"Gagal mengambil foto dari Google Drive"},502);
  return new Response(file.body,{headers:{"content-type":proof.content_type,"content-length":String(proof.size_bytes),"cache-control":"private, no-store","x-content-type-options":"nosniff","content-disposition":"inline"}});
