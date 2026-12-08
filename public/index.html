@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261208-2">
+  <link rel="stylesheet" href="/styles.css?v=20261208-3">
 </head>
 <body>
   <header class="top">
@@ -233,7 +233,7 @@
         </div>
         <div id="settingsPricing" class="panel">
           <div class="section-head">
-            <div><h2>Pengaturan Tarif</h2><p class="muted">Tarif per kilometer dan harga minimum setiap layanan.</p></div>
+            <div><h2>Pengaturan Tarif</h2><p class="muted">Tarif per kilometer dan harga minimum setiap layanan.</p><p id="pricingLockNote" class="lock-note" hidden>🔒 Hanya bisa dilihat. Tarif hanya bisa diubah oleh Pemilik atau admin yang diberi izin Kelola Tarif.</p></div>
             <div class="user-toolbar">
               <button id="addPricingButton" class="primary compact" type="button">+ Tambah</button>
               <button id="refreshPricing" class="secondary compact" type="button">↻ Refresh</button>
@@ -256,10 +256,14 @@
             <div><h2>Kurir Tersedia</h2><p class="muted">Pilih rentang tanggal, lalu centang kurir yang bertugas di setiap tanggal. Hanya kurir yang dicentang yang muncul di pilihan customer HG Ride, sesuai kendaraannya.</p></div>
           </div>
           <div class="availability-tools">
-            <label class="mini-field">Dari<input id="availabilityFrom" type="date"></label>
-            <label class="mini-field">Sampai<input id="availabilityTo" type="date"></label>
-            <button id="availabilityAll" type="button" class="ghost compact">Centang semua</button>
-            <button id="availabilityNone" type="button" class="ghost compact">Kosongkan</button>
+            <div class="pair">
+              <label class="mini-field">Dari<input id="availabilityFrom" type="date"></label>
+              <label class="mini-field">Sampai<input id="availabilityTo" type="date"></label>
+            </div>
+            <div class="pair">
+              <button id="availabilityAll" type="button" class="ghost">Centang semua</button>
+              <button id="availabilityNone" type="button" class="ghost">Kosongkan</button>
+            </div>
           </div>
           <div id="availabilityList" class="availability-list"></div>
           <div class="notify-actions"><button id="availabilitySave" type="button" class="primary">Simpan</button></div>
@@ -429,6 +433,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261208-2"></script>
+  <script src="/app.js?v=20261208-3"></script>
 </body>
 </html>
