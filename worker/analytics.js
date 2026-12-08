@@ -52,21 +52,22 @@ export async function handleAnalytics(r, p, u, env, user, body) {
     return json({ ok: true });
   }
 
-  // ---- cek perubahan order (dipanggil tiap 1 menit oleh admin & kurir; sangat ringan) ----
+  // ---- cek perubahan order untuk lonceng notifikasi (dipanggil tiap 1 menit; ringan) ----
   if (p === "/api/orders/changes" && r.method === "GET") {
-    if (user.role !== "ADMIN" && user.role !== "COURIER") return json({ error: "Tidak tersedia" }, 403);
-    const since = u.searchParams.get("since") || "";
+    const role = user.role, since = u.searchParams.get("since") || "";
     const okSince = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(since);
     const now = (await env.DB.prepare("SELECT datetime('now') now").first()).now;
-    let stamp, fresh = 0;
-    if (user.role === "ADMIN") {
-      stamp = (await env.DB.prepare("SELECT MAX(updated_at) m FROM orders").first())?.m || null;
-      if (okSince) fresh = Number((await env.DB.prepare("SELECT COUNT(*) n FROM orders WHERE created_at > ?").bind(since).first())?.n || 0);
-    } else {
-      stamp = (await env.DB.prepare("SELECT MAX(updated_at) m FROM orders WHERE courier_id=?").bind(user.id).first())?.m || null;
-      if (okSince) fresh = Number((await env.DB.prepare("SELECT COUNT(*) n FROM orders WHERE courier_id=? AND assigned_at > ?").bind(user.id, since).first())?.n || 0);
+    const scope = role === "ADMIN" ? ["1=1", []] : role === "COURIER" ? ["o.courier_id=?", [user.id]] : ["o.customer_id=?", [user.id]];
+    let items = [];
+    if (okSince) {
+      const isNew = role === "ADMIN" ? "o.created_at > ?" : role === "COURIER" ? "COALESCE(o.assigned_at,'') > ?" : "0";
+      const args = role === "CUSTOMER" ? [...scope[1], since] : [since, ...scope[1], since];
+      items = (await env.DB.prepare("SELECT o.id,o.order_code,o.status,o.type,o.vehicle,o.customer_name,c.name courier_name,o.updated_at," + (role === "CUSTOMER" ? "0" : "CASE WHEN " + isNew + " THEN 1 ELSE 0 END") + " is_new,(SELECT e.actor_id FROM order_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) last_actor FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE " + scope[0] + " AND o.updated_at > ? ORDER BY o.updated_at DESC LIMIT 20").bind(...args).all()).results || [];
+      items = items.filter(x => x.last_actor !== user.id || x.is_new).map(({ last_actor, ...x }) => ({ ...x, is_new: !!x.is_new }));
     }
-    return json({ now, stamp, fresh });
+    const out = { now, items };
+    if (role === "ADMIN") out.stuck = (await env.DB.prepare("SELECT o.id,o.order_code,o.updated_at,c.name courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.status IN ('ON_TRIP','PROCESS') AND o.updated_at < datetime('now','-24 hours') ORDER BY o.updated_at LIMIT 20").all()).results || [];
+    return json(out);
   }
 
   // ---- rating untuk kurir (dirinya sendiri) ----
