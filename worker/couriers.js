@@ -10,6 +10,16 @@ const isDay = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Nu
 export const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 export const vehicleNeeded = v => (v === "Mobil" ? "CAR" : "BIKE");
 const VEH_LABEL = { BIKE: "Bike", CAR: "Car" };
+const MAX_RANGE = 31;
+function rangeDays(from, to) {
+  if (!isDay(from) || !isDay(to) || to < from) return null;
+  const out = [];
+  for (let t = Date.parse(from + "T00:00:00Z"); t <= Date.parse(to + "T00:00:00Z"); t += 864e5) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+    if (out.length > MAX_RANGE) return null;
+  }
+  return out;
+}
 
 // Dipakai saat order dibuat: kurir pilihan customer harus aktif, kendaraannya cocok, dan tersedia di tanggal jemput.
 export async function validatePreferredCourier(env, courierId, rideVehicle, pickupDatetime) {
@@ -52,6 +62,40 @@ export async function handleCouriers(r, p, u, env, user, body) {
 
   if (p === "/api/admin/availability") {
     if (user.role !== "ADMIN") return json({ error: "Hanya admin" }, 403);
+    if (r.method === "GET" && u.searchParams.get("from")) {
+      const from = u.searchParams.get("from"), to = u.searchParams.get("to") || from, days = rangeDays(from, to);
+      if (!days) return json({ error: "Rentang tanggal tidak valid (maksimal " + MAX_RANGE + " hari)." }, 400);
+      const c = await env.DB.prepare("SELECT id,name,phone,courier_vehicle AS vehicle FROM users WHERE role='COURIER' AND active=1 ORDER BY name").all();
+      const a = await env.DB.prepare("SELECT day,courier_id FROM courier_availability WHERE day BETWEEN ? AND ?").bind(from, to).all();
+      const available = Object.fromEntries(days.map(d => [d, []]));
+      for (const row of a.results || []) if (available[row.day]) available[row.day].push(row.courier_id);
+      return json({ from, to, today: todayWIB(), days, couriers: c.results || [], available });
+    }
+    if (r.method === "PUT" && Array.isArray((await r.clone().json().catch(() => ({})))?.days)) {
+      const b = await body(r), today = todayWIB();
+      const days = b.days.filter(x => x && isDay(x.date) && Array.isArray(x.courier_ids));
+      if (!days.length || days.length !== b.days.length || days.length > MAX_RANGE) return json({ error: "Data tanggal tidak valid (maksimal " + MAX_RANGE + " hari sekali simpan)." }, 400);
+      if (new Set(days.map(x => x.date)).size !== days.length) return json({ error: "Ada tanggal yang dobel." }, 400);
+      if (days.some(x => x.date < today)) return json({ error: "Tanggal yang sudah lewat tidak bisa diubah." }, 400);
+      const all = [...new Set(days.flatMap(x => x.courier_ids.map(String)))];
+      if (all.length) {
+        const ph = all.map(() => "?").join(",");
+        const rows = (await env.DB.prepare("SELECT id,courier_vehicle FROM users WHERE role='COURIER' AND active=1 AND id IN (" + ph + ")").bind(...all).all()).results || [];
+        if (rows.length !== all.length) return json({ error: "Ada kurir yang tidak valid atau sudah nonaktif. Muat ulang halaman." }, 400);
+        if (rows.some(x => !x.courier_vehicle)) return json({ error: "Atur dulu jenis kendaraan (Bike/Car) semua kurir yang dicentang di menu Users → Kurir." }, 400);
+      }
+      const stmts = [];
+      let total = 0;
+      for (const x of days) {
+        const ids = [...new Set(x.courier_ids.map(String))];
+        total += ids.length;
+        stmts.push(env.DB.prepare("DELETE FROM courier_availability WHERE day=?").bind(x.date));
+        for (const id of ids) stmts.push(env.DB.prepare("INSERT INTO courier_availability(day,courier_id,set_by) VALUES(?,?,?)").bind(x.date, id, user.id));
+      }
+      stmts.push(env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(), user.id, "COURIER_AVAILABILITY_SET", "AVAILABILITY", days[0].date + ".." + days.at(-1).date, days.length + " hari, " + total + " centang"));
+      await env.DB.batch(stmts);
+      return json({ ok: true, days: days.length, total });
+    }
     if (r.method === "GET") {
       const day = u.searchParams.get("date") || todayWIB();
       if (!isDay(day)) return json({ error: "Tanggal tidak valid" }, 400);
