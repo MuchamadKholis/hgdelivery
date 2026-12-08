@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261208-1">
+  <link rel="stylesheet" href="/styles.css?v=20261208-2">
 </head>
 <body>
   <header class="top">
@@ -253,10 +253,11 @@
         </div>
         <div id="settingsAvailability" class="panel" hidden>
           <div class="section-head">
-            <div><h2>Kurir Tersedia</h2><p class="muted">Centang kurir yang bisa bertugas pada tanggal ini. Hanya kurir yang dicentang yang muncul di pilihan customer HG Ride, sesuai kendaraannya.</p></div>
+            <div><h2>Kurir Tersedia</h2><p class="muted">Pilih rentang tanggal, lalu centang kurir yang bertugas di setiap tanggal. Hanya kurir yang dicentang yang muncul di pilihan customer HG Ride, sesuai kendaraannya.</p></div>
           </div>
           <div class="availability-tools">
-            <label class="mini-field">Tanggal<input id="availabilityDate" type="date"></label>
+            <label class="mini-field">Dari<input id="availabilityFrom" type="date"></label>
+            <label class="mini-field">Sampai<input id="availabilityTo" type="date"></label>
             <button id="availabilityAll" type="button" class="ghost compact">Centang semua</button>
             <button id="availabilityNone" type="button" class="ghost compact">Kosongkan</button>
           </div>
@@ -428,6 +429,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261208-1"></script>
+  <script src="/app.js?v=20261208-2"></script>
 </body>
 </html>

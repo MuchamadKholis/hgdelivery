@@ -240,29 +240,47 @@ async function loadAvailableCouriers(){
 }
 $("#vehicleTypeInput")?.addEventListener("change",loadAvailableCouriers);
 {let t;$("#pickupDateTimeInput")?.addEventListener("change",()=>{clearTimeout(t);t=setTimeout(loadAvailableCouriers,250)})}
-let availState={date:"",couriers:[]};
-async function loadAvailability(date){
- const inp=$("#availabilityDate"),msg=$("#availabilityMessage"),root=$("#availabilityList");if(!inp)return;
- const day=date||inp.value||todayWIB();inp.min=todayWIB();inp.value=day;msg.textContent="";root.textContent="Memuat kurir…";
- try{availState=await api("/api/admin/availability?date="+encodeURIComponent(day));renderAvailability()}catch(e){root.textContent=e.message}
+let availState={from:"",to:"",today:"",days:[],couriers:[],sel:{}};
+const addDays=(d,n)=>new Date(Date.parse(d+"T00:00:00Z")+n*864e5).toISOString().slice(0,10);
+const hariPendek=d=>new Date(d+"T00:00:00").toLocaleDateString("id-ID",{weekday:"short"});
+const tglPendek=d=>new Date(d+"T00:00:00").toLocaleDateString("id-ID",{day:"numeric",month:"short"});
+async function loadAvailability(){
+ const f=$("#availabilityFrom"),t=$("#availabilityTo"),msg=$("#availabilityMessage"),root=$("#availabilityList");if(!f)return;
+ if(!f.value){f.value=todayWIB();t.value=addDays(todayWIB(),6)}
+ if(t.value<f.value)t.value=f.value;
+ if(Date.parse(t.value)-Date.parse(f.value)>30*864e5){t.value=addDays(f.value,30);msg.textContent="Rentang maksimal 31 hari, tanggal akhir disesuaikan."}else msg.textContent="";
+ root.textContent="Memuat kurir…";
+ try{const d=await api("/api/admin/availability?from="+f.value+"&to="+t.value);availState={...d,sel:Object.fromEntries(d.days.map(x=>[x,new Set(d.available[x]||[])]))};renderAvailability()}catch(e){root.textContent=e.message}
 }
 function renderAvailability(){
  const root=$("#availabilityList");root.replaceChildren();const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
- const past=availState.date<availState.today;
- if(!availState.couriers.length){root.innerHTML='<div class="empty">Belum ada akun kurir aktif.</div>';return}
- [["BIKE","Kurir Bike"],["CAR","Kurir Car"],["","Kendaraan belum diatur"]].forEach(([veh,title])=>{
-  const list=availState.couriers.filter(c=>(c.vehicle||"")===veh);if(!list.length)return;
-  const group=el("div","availability-group"),on=list.filter(c=>c.available).length;group.append(el("h3",null,title+(veh?" · "+on+"/"+list.length+" tersedia":"")));
-  if(!veh)group.append(el("p","muted","Atur kendaraannya dulu di menu Users → Kurir supaya bisa dicentang."));
-  list.forEach(c=>{const row=el("label","availability-row"+(veh?"":" off"));const cb=el("input");cb.type="checkbox";cb.checked=!!c.available;cb.disabled=!veh||past;cb.onchange=()=>{c.available=cb.checked?1:0;renderAvailability();$("#availabilityMessage").textContent="Belum disimpan."};row.append(cb,el("span",null,c.name),el("small","muted",c.phone||""));group.append(row)});
-  root.append(group);
- });
- $("#availabilitySave").disabled=past;if(past)$("#availabilityMessage").textContent="Tanggal yang sudah lewat hanya bisa dilihat.";
+ const {days,couriers,today,sel}=availState;
+ if(!couriers.length){root.innerHTML='<div class="empty">Belum ada akun kurir aktif.</div>';return}
+ const dirty=()=>{$("#availabilityMessage").textContent="Belum disimpan."};
+ const wrap=el("div","avail-scroll"),tbl=el("table","avail-grid"),thead=el("thead"),hr=el("tr");
+ hr.append(el("th","avail-name","Kurir"));
+ days.forEach(d=>{const th=el("th",d<today?"past":d===today?"today":"");const eligible=couriers.filter(c=>c.vehicle);const all=eligible.length&&eligible.every(c=>sel[d].has(c.id));
+  const cb=el("input");cb.type="checkbox";cb.checked=!!all;cb.disabled=d<today||!eligible.length;cb.title="Centang semua kurir di tanggal ini";cb.setAttribute("aria-label","Semua kurir "+tanggalID(d));
+  cb.onchange=()=>{eligible.forEach(c=>cb.checked?sel[d].add(c.id):sel[d].delete(c.id));renderAvailability();dirty()};
+  th.append(el("small",null,hariPendek(d)),el("b",null,tglPendek(d)),cb);hr.append(th)});
+ thead.append(hr);tbl.append(thead);const tb=el("tbody");
+ [["BIKE","Bike"],["CAR","Car"],["","Kendaraan belum diatur"]].forEach(([veh,title])=>{
+  const list=couriers.filter(c=>(c.vehicle||"")===veh);if(!list.length)return;
+  const gr=el("tr","avail-group"),gt=el("th",null,title);gt.colSpan=days.length+1;gr.append(gt);tb.append(gr);
+  list.forEach(c=>{const tr=el("tr",veh?"":"off"),nm=el("th","avail-name");nm.append(el("span",null,c.name),el("small","muted",veh?c.phone||"":"atur di Users → Kurir"));tr.append(nm);
+   days.forEach(d=>{const td=el("td",d<today?"past":d===today?"today":""),cb=el("input");cb.type="checkbox";cb.checked=sel[d].has(c.id);cb.disabled=!veh||d<today;cb.setAttribute("aria-label",c.name+" "+tanggalID(d));
+    cb.onchange=()=>{cb.checked?sel[d].add(c.id):sel[d].delete(c.id);renderAvailability();dirty()};td.append(cb);tr.append(td)});
+   tb.append(tr)})});
+ const fr=el("tr","avail-total");fr.append(el("th","avail-name","Tersedia"));
+ days.forEach(d=>{const ids=sel[d],bike=couriers.filter(c=>c.vehicle==="BIKE"&&ids.has(c.id)).length,car=couriers.filter(c=>c.vehicle==="CAR"&&ids.has(c.id)).length,td=el("td",(d<today?"past ":"")+(bike+car?"":"zero"));td.append(el("span",null,bike+" Bike"),el("span",null,car+" Car"));fr.append(td)});
+ tb.append(fr);tbl.append(tb);wrap.append(tbl);root.append(wrap);
+ const editable=days.filter(d=>d>=today);$("#availabilitySave").disabled=!editable.length;if(!editable.length)$("#availabilityMessage").textContent="Semua tanggal di rentang ini sudah lewat, hanya bisa dilihat.";
 }
-$("#availabilityDate")?.addEventListener("change",e=>loadAvailability(e.target.value));
-$("#availabilityAll")?.addEventListener("click",()=>{availState.couriers.forEach(c=>{if(c.vehicle)c.available=1});renderAvailability();$("#availabilityMessage").textContent="Belum disimpan."});
-$("#availabilityNone")?.addEventListener("click",()=>{availState.couriers.forEach(c=>c.available=0);renderAvailability();$("#availabilityMessage").textContent="Belum disimpan."});
-$("#availabilitySave")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#availabilityMessage");b.disabled=true;msg.textContent="Menyimpan…";try{const ids=availState.couriers.filter(c=>c.available&&c.vehicle).map(c=>c.id);await api("/api/admin/availability",{method:"PUT",body:JSON.stringify({date:availState.date,courier_ids:ids})});const bike=availState.couriers.filter(c=>c.available&&c.vehicle==="BIKE").length,car=availState.couriers.filter(c=>c.available&&c.vehicle==="CAR").length;msg.textContent="Tersimpan: "+bike+" Bike, "+car+" Car tersedia pada "+tanggalID(availState.date)+".";renderAvailabilityBanner()}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
+$("#availabilityFrom")?.addEventListener("change",loadAvailability);
+$("#availabilityTo")?.addEventListener("change",loadAvailability);
+$("#availabilityAll")?.addEventListener("click",()=>{availState.days.filter(d=>d>=availState.today).forEach(d=>availState.couriers.forEach(c=>{if(c.vehicle)availState.sel[d].add(c.id)}));renderAvailability();$("#availabilityMessage").textContent="Belum disimpan."});
+$("#availabilityNone")?.addEventListener("click",()=>{availState.days.filter(d=>d>=availState.today).forEach(d=>availState.sel[d].clear());renderAvailability();$("#availabilityMessage").textContent="Belum disimpan."});
+$("#availabilitySave")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#availabilityMessage"),days=availState.days.filter(d=>d>=availState.today);b.disabled=true;msg.textContent="Menyimpan…";try{const r=await api("/api/admin/availability",{method:"PUT",body:JSON.stringify({days:days.map(d=>({date:d,courier_ids:[...availState.sel[d]]}))})});msg.textContent="Tersimpan untuk "+r.days+" tanggal ("+tglPendek(days[0])+" – "+tglPendek(days.at(-1))+").";renderAvailabilityBanner()}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
 async function renderAvailabilityBanner(){
  const box=$("#availabilityBanner");if(!box||me?.role!=="ADMIN")return;
  try{const d=await api("/api/admin/availability?date="+todayWIB()),bike=d.couriers.filter(c=>c.available&&c.vehicle==="BIKE").length,car=d.couriers.filter(c=>c.available&&c.vehicle==="CAR").length;
@@ -338,7 +356,7 @@ let activeUserRole="ADMIN";
 async function loadUsers(){
  try{
   const d=await api("/api/admin/users"),root=$("#userList");root.replaceChildren();
-  const table=document.createElement("div");table.className="table-wrap";table.innerHTML="<table class=\"users-table\"><thead><tr><th>Nama</th><th>Email</th><th>Telepon</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table>";root.append(table);
+  const table=document.createElement("div");table.className="table-wrap";table.innerHTML="<table class=\"users-table\"><thead><tr><th>Nama</th><th>Email</th><th>Telepon</th>"+(activeUserRole==="COURIER"?"<th>Kendaraan</th>":"")+"<th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table>";root.append(table);
   const users=(d.users||[]).filter(u=>u.role===activeUserRole);
   if(!users.length){root.innerHTML='<div class="empty">Belum ada akun '+({ADMIN:"admin",COURIER:"kurir",CUSTOMER:"customer"}[activeUserRole])+".</div>";return}
   users.forEach(u=>{
@@ -355,9 +373,9 @@ async function loadUsers(){
    reset.onclick=async()=>{const password=prompt("Masukkan password baru (minimal 12 karakter) untuk "+u.name+":");if(password===null)return;if(password.length<12){alert("Password minimal 12 karakter.");return}const again=prompt("Ulangi password baru:");if(again===null)return;if(password!==again){alert("Konfirmasi password tidak sama.");return}reset.disabled=true;try{const result=await api("/api/admin/users/"+encodeURIComponent(u.id)+"/password",{method:"POST",body:JSON.stringify({password})});alert(result.message||"Password berhasil direset.")}catch(e){alert(e.message)}finally{reset.disabled=false}};
    const remove=document.createElement("button");remove.type="button";remove.className="danger";remove.textContent="Delete User";remove.disabled=u.id===me.id;
    remove.onclick=async()=>{if(!confirm("Hapus akun "+u.name+"? Tindakan ini permanen dan hanya bisa dilakukan jika akun belum memiliki riwayat order."))return;remove.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id),{method:"DELETE"});await loadUsers()}catch(e){alert(e.message);remove.disabled=false}};
-   if(u.role==="COURIER"){const vb=document.createElement("span");vb.className="pill veh-pill"+(u.courier_vehicle?"":" veh-unset");vb.textContent=u.courier_vehicle?COURIER_VEH[u.courier_vehicle]:"Kendaraan belum diatur";nameCell.append(" ",vb);const vs=document.createElement("select");vs.className="veh-select";vs.setAttribute("aria-label","Kendaraan kurir "+u.name);[["","Kendaraan…"],["BIKE","Bike"],["CAR","Car"]].forEach(([v,t])=>vs.add(new Option(t,v)));vs.value=u.courier_vehicle||"";vs.onchange=async()=>{if(!vs.value)return;vs.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/vehicle",{method:"PATCH",body:JSON.stringify({vehicle:vs.value})});await loadUsers()}catch(e){alert(e.message);vs.disabled=false}};actions.append(vs)}
+   let vehCell=null;if(u.role==="COURIER"){vehCell=document.createElement("td");const vs=document.createElement("select");vs.className="veh-select"+(u.courier_vehicle?"":" veh-unset");vs.setAttribute("aria-label","Kendaraan kurir "+u.name);if(!u.courier_vehicle)vs.add(new Option("Belum diatur",""));vs.add(new Option("Bike","BIKE"));vs.add(new Option("Car","CAR"));vs.value=u.courier_vehicle||"";vs.onchange=async()=>{if(!vs.value)return;vs.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/vehicle",{method:"PATCH",body:JSON.stringify({vehicle:vs.value})});await loadUsers()}catch(e){alert(e.message);vs.disabled=false}};vehCell.append(vs)}
    if(u.role==="ADMIN"){if(u.is_cp){const badge=document.createElement("span");badge.className="pill cp-pill";badge.textContent="CP WhatsApp";nameCell.append(" ",badge)}const cp=document.createElement("button");cp.type="button";cp.className=u.is_cp?"secondary":"ghost";cp.textContent=u.is_cp?"Lepas CP":"Jadikan CP";cp.title="CP = nomor admin yang muncul saat customer/kurir memilih Kirim WhatsApp ke Admin";cp.onclick=async()=>{cp.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/cp",{method:"PATCH",body:JSON.stringify({is_cp:!u.is_cp})});cpContactsCache=null;await loadUsers()}catch(e){alert(e.message);cp.disabled=false}};actions.append(cp)}
-   actions.append(toggle,reset,remove);const actionCell=document.createElement("td");actionCell.append(actions);el.append(nameCell,emailCell,phoneCell,roleCell,statusCell,actionCell);root.querySelector("tbody").append(el)
+   actions.append(toggle,reset,remove);const actionCell=document.createElement("td");actionCell.append(actions);el.append(...[nameCell,emailCell,phoneCell,vehCell,roleCell,statusCell,actionCell].filter(Boolean));root.querySelector("tbody").append(el)
   })
  }catch(e){$("#userList").textContent=e.message}
 }
