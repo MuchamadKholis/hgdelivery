@@ -460,7 +460,9 @@ const NOTIF={since:null,items:[],alerts:{},timer:null,audio:null,baseTitle:"HGTr
 const NOTIF_MSG={NEW_ORDER:"Order baru masuk",VERIFIED:"Order dikonfirmasi",RESCHEDULE:"Dijadwalkan ulang",PROCESS:"Sedang diproses",ON_TRIP:"Kurir sedang jalan",TRIP_COMPLETED:"Trip selesai",PENDING_PAYMENT:"Menunggu pembayaran",SUCCESS:"Order selesai",CANCEL:"Order dibatalkan"};
 const CUST_MSG={VERIFIED:"Order kamu sudah dikonfirmasi",RESCHEDULE:"Jadwal order kamu diubah",ON_TRIP:"Kurir sedang menuju lokasimu",TRIP_COMPLETED:"Trip selesai, silakan selesaikan pembayaran",PENDING_PAYMENT:"Menunggu pembayaran",SUCCESS:"Order selesai, terima kasih! Yuk beri rating",CANCEL:"Order kamu dibatalkan"};
 const notifKey=()=>"hg_notif_"+(me?.id||"x");
-function notifLoad(){try{NOTIF.items=JSON.parse(localStorage.getItem(notifKey())||"[]")}catch{NOTIF.items=[]}}
+const NOTIF_KEEP_DAYS=7;
+function notifPrune(){const cut=Date.now()-NOTIF_KEEP_DAYS*864e5,n=NOTIF.items.length;NOTIF.items=NOTIF.items.filter(x=>x.time>cut).slice(0,40);return NOTIF.items.length!==n}
+function notifLoad(){try{NOTIF.items=JSON.parse(localStorage.getItem(notifKey())||"[]")}catch{NOTIF.items=[]}if(notifPrune())notifSave()}
 function notifSave(){try{localStorage.setItem(notifKey(),JSON.stringify(NOTIF.items.slice(0,40)))}catch{}}
 function notifStart(){if(!me)return;notifLoad();notifEnsureUI();clearInterval(NOTIF.timer);notifCheck();NOTIF.timer=setInterval(()=>{if(document.visibilityState==="visible")notifCheck()},60000);if(me.role==="ADMIN")renderAvailabilityBanner();notifRender()}
 async function notifCheck(){try{const d=await api("/api/orders/changes"+(NOTIF.since?"?since="+encodeURIComponent(NOTIF.since):""));const first=!NOTIF.since;NOTIF.since=d.now;
@@ -471,7 +473,8 @@ async function notifCheck(){try{const d=await api("/api/orders/changes"+(NOTIF.s
   const title=x.is_new?(me.role==="COURIER"?"Tugas baru · "+x.order_code:"Order baru · "+x.order_code):cust?(CUST_MSG[x.status]||NOTIF_MSG[x.status]||x.status):x.order_code+" · "+(NOTIF_MSG[x.status]||x.status);
   const body=cust?x.order_code+" · "+svc+(x.courier_name&&x.status==="ON_TRIP"?" · "+x.courier_name:""):[x.customer_name,svc,me.role==="ADMIN"&&x.courier_name&&!x.is_new?"kurir "+x.courier_name:""].filter(Boolean).join(" · ");
   fresh.push({key,id:x.id,status:x.status,kind:x.is_new?"new":x.status==="CANCEL"?"cancel":x.status==="SUCCESS"?"done":"update",title,body,time:Date.now(),read:false});added++;if(x.is_new||cust)ding=true}
- if(added){NOTIF.items=[...fresh,...NOTIF.items].slice(0,40);notifSave();if(ding)notifDing();notifRefreshViews()}
+ if(notifPrune()&&!added)notifSave();
+ if(added){NOTIF.items=[...fresh,...NOTIF.items];notifPrune();notifSave();if(ding)notifDing();notifRefreshViews()}
  notifRender()}catch{}}
 function notifRefreshViews(){if(me.role==="ADMIN"){if(!$("#dashboard").hidden)loadDashboard()}else loadRoleDashboard();const ord=$("#orders");if(ord&&!ord.hidden&&!ord.contains(document.activeElement))loadOrders()}
 function notifAlertList(){const a=[];
