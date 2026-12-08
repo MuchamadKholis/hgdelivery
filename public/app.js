@@ -12,6 +12,8 @@ function setupHistoryLabels(user){
   if(adminOrderView==="ALL")adminOrderView="ACTIVE";v.querySelectorAll("[data-order-view]").forEach(x=>x.classList.toggle("active",x.dataset.orderView===adminOrderView))}
 }
 function goHistory(view){adminOrderView=view;ordersPage=1;document.querySelectorAll("[data-order-view]").forEach(x=>x.classList.toggle("active",x.dataset.orderView===view));document.querySelector('[data-tab="orders"]')?.click()}
+const COURIER_DONE=["TRIP_COMPLETED","PENDING_PAYMENT","SUCCESS","CANCEL"];
+function isActiveFor(o,role){return role==="COURIER"?!COURIER_DONE.includes(o.status):!["SUCCESS","CANCEL"].includes(o.status)}
 async function loadRoleDashboard(){
  const root=$("#roleDashboard"),history=$("#roleHistory");if(!root||me?.role==="ADMIN"){if(root)root.hidden=true;if(history)history.hidden=true;return}
  root.hidden=false;if(history)history.hidden=true;root.className="role-dash";
@@ -19,7 +21,7 @@ async function loadRoleDashboard(){
  const courier=me.role==="COURIER";
  try{
   const [d,ratings]=await Promise.all([api("/api/orders"),courier?api("/api/account/ratings").catch(()=>null):Promise.resolve(null)]);
-  const orders=d.orders||[],active=orders.filter(o=>!["SUCCESS","CANCEL"].includes(o.status)),done=orders.filter(o=>o.status==="SUCCESS");
+  const orders=d.orders||[],active=orders.filter(o=>isActiveFor(o,me.role)),done=orders.filter(o=>courier?COURIER_DONE.slice(0,3).includes(o.status):o.status==="SUCCESS");
   const month=todayWIB().slice(0,7),inMonth=o=>String(o.created_at||"").slice(0,7)===month;
   root.replaceChildren();
   // hero
@@ -474,7 +476,7 @@ async function renderAdminDashboard(){
   const nums=el("div","nums");nums.append(el("b",null,fmtN(c.completed)+" selesai"),el("small","muted",rupiah(c.earnings)),el("small","rating-mini",c.rating_count?Number(c.avg_rating).toLocaleString("id-ID",{maximumFractionDigits:1})+" ★ ("+c.rating_count+")":"belum dirating"));
   li.append(rank,who,nums);list.append(li)});cs.append(list)}
  const rs=el("section","dash-card");const rh=el("div","dash-card-head");rh.append(el("h3",null,"Rating customer"));const dl=el("button","secondary compact","⬇ Unduh CSV");dl.type="button";dl.title="Unduh semua rating di periode ini";rh.append(dl);rs.append(rh);
- let star=0;dl.onclick=()=>{const a=document.createElement("a");a.href="/api/admin/ratings/export?from="+from+"&to="+to+(star?"&rating="+star:"");a.download="";document.body.append(a);a.click();a.remove()};
+ let star=0;dl.onclick=async()=>{const old=dl.textContent;dl.disabled=true;dl.textContent="Menyiapkan…";try{const res=await fetch("/api/admin/ratings/export?from="+from+"&to="+to+(star?"&rating="+star:""),{credentials:"same-origin",headers:{accept:"text/csv"}});if(!res.ok){const e=await res.json().catch(()=>({}));throw new Error(e.error||"Gagal mengunduh ("+res.status+")")}const name=(/filename="?([^";]+)/.exec(res.headers.get("content-disposition")||"")||[])[1]||"HGTrans_rating_"+from+"_"+to+".csv";const url=URL.createObjectURL(await res.blob()),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}catch(e){alert(e.message)}finally{dl.disabled=false;dl.textContent=old}};
  if(!d.ratings.count){rs.append(el("p","muted","Belum ada rating di periode ini. Customer bisa memberi rating dari History setelah order selesai."))}
  else{const big=el("div","rating-big");big.append(el("strong",null,Number(d.ratings.avg).toLocaleString("id-ID",{maximumFractionDigits:1})),el("span","rating-stars",stars(d.ratings.avg)),el("small","muted",fmtN(d.ratings.count)+" ulasan"));rs.append(big);
   const rv=el("div","reviews"),title=el("h4",null,"Ulasan terbaru");
@@ -510,7 +512,7 @@ async function loadOrders(){
  [...root.querySelectorAll(".order-disclosure[open]")].forEach(x=>openOrderIds.add(x.dataset.orderId));
  try{
   const d=await api("/api/orders");if(renderId!==ordersRenderSequence)return;
-  let orders=d.orders||[];if(adminOrderView==='ACTIVE')orders=orders.filter(o=>!['SUCCESS','CANCEL'].includes(o.status));else if(adminOrderView==='HISTORY')orders=orders.filter(o=>['SUCCESS','CANCEL'].includes(o.status));const sf=$("#filterService")?.value||"ALL",st=$("#filterStatus")?.value||"ALL",from=$("#filterDateFrom")?.value||"",to=$("#filterDateTo")?.value||"";
+  let orders=d.orders||[];if(adminOrderView==='ACTIVE')orders=orders.filter(o=>isActiveFor(o,me?.role));else if(adminOrderView==='HISTORY')orders=orders.filter(o=>!isActiveFor(o,me?.role));const sf=$("#filterService")?.value||"ALL",st=$("#filterStatus")?.value||"ALL",from=$("#filterDateFrom")?.value||"",to=$("#filterDateTo")?.value||"";
   if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);if(from)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)>=from);if(to)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)<=to);
   let couriers=[];if(me.role==="ADMIN"){const ud=await api("/api/admin/users");couriers=(ud.users||[]).filter(x=>x.role==="COURIER"&&x.active)}if(renderId!==ordersRenderSequence)return;
   root.replaceChildren();const totalPages=Math.max(1,Math.ceil(orders.length/ordersPageSize));ordersPage=Math.min(ordersPage,totalPages);const pageItems=orders.slice((ordersPage-1)*ordersPageSize,ordersPage*ordersPageSize);if(!orders.length){$('#orderPagination')?.replaceChildren();root.innerHTML='<div class="empty">Belum ada order untuk filter ini.</div>';return}
