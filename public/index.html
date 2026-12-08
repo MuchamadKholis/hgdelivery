@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261208-7">
+  <link rel="stylesheet" href="/styles.css?v=20261208-8">
 </head>
 <body>
   <header class="top">
@@ -417,11 +417,11 @@
         <div class="panel account-card">
           <div class="account-card-head"><span class="account-icon">🔒</span><div><h2>Keamanan Akun</h2><p class="muted">Setelah ganti password, perangkat lain otomatis keluar.</p></div></div>
           <form id="selfPasswordForm">
-            <label>Password saat ini<span class="pw-wrap"><input name="current_password" type="password" required autocomplete="current-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
-            <label>Password baru<span class="pw-wrap"><input id="newPassword" name="new_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
+            <label>Password saat ini<span class="pw-wrap"><input name="current_password" type="password" required autocomplete="current-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password"></button></span></label>
+            <label>Password baru<span class="pw-wrap"><input id="newPassword" name="new_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password"></button></span></label>
             <div class="pw-meter" aria-hidden="true"><i id="pwMeterBar"></i></div>
             <p id="pwHint" class="muted pw-hint">Minimal 12 karakter. Campur huruf besar, angka, atau simbol agar lebih kuat.</p>
-            <label>Ulangi password baru<span class="pw-wrap"><input id="confirmPassword" name="confirm_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password">Lihat</button></span></label>
+            <label>Ulangi password baru<span class="pw-wrap"><input id="confirmPassword" name="confirm_password" type="password" minlength="12" required autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Tampilkan password"></button></span></label>
             <p id="pwMatch" class="muted pw-hint"></p>
             <button class="primary">Ganti Password</button>
             <p id="selfPasswordMessage" class="muted" role="status"></p>
@@ -434,6 +434,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261208-7"></script>
+  <script src="/app.js?v=20261208-8"></script>
 </body>
 </html>
