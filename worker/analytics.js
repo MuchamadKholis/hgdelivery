@@ -82,17 +82,17 @@ export async function handleAnalytics(r, p, u, env, user, body) {
     const q = rangeOf(u); if (q.error) return json({ error: q.error }, 400);
     const star = Number(u.searchParams.get("rating") || 0), lim = p.endsWith("export") ? 5000 : Math.min(200, Number(u.searchParams.get("limit") || 50));
     const courier = u.searchParams.get("courier_id");
-    let sql = "SELECT rt.created_at,o.order_code," + SERVICE + " service,o.customer_name,c.name courier_name,rt.rating,rt.comment,rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + DAY + " BETWEEN ? AND ?";
+    let sql = "SELECT rt.created_at,o.created_at order_created,o.order_code," + SERVICE + " service,o.customer_name,c.name courier_name,rt.rating,rt.comment,rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + DAY + " BETWEEN ? AND ?";
     const args = [q.from, q.to];
     if (star >= 1 && star <= 5) { sql += " AND rt.rating=?"; args.push(star); }
     if (courier) { sql += " AND rt.courier_id=?"; args.push(courier); }
-    sql += " ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT " + lim;
+    sql += (p.endsWith("export") ? " ORDER BY o.created_at DESC,rt.rowid DESC" : " ORDER BY rt.created_at DESC,rt.rowid DESC") + " LIMIT " + lim;
     const items = (await env.DB.prepare(sql).bind(...args).all()).results || [];
     if (p.endsWith("export")) {
       const svc = { RIDE_BIKE: "HG Ride Bike", RIDE_CAR: "HG Ride Car", EXPRESS: "HG Express" };
       const esc = v => { const t = String(v ?? ""); return /[",\n;]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
       const wib = t => t ? new Date(Date.parse(String(t).replace(" ", "T") + "Z") + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : "";
-      const rows = [["Tanggal rating (WIB)", "No. order", "Layanan", "Customer", "Kurir", "Bintang", "Tag", "Komentar"], ...items.map(x => [wib(x.created_at), x.order_code, svc[x.service] || x.service, x.customer_name, x.courier_name, x.rating, tagLabels(x.tags), x.comment])];
+      const rows = [["Tanggal order (WIB)", "No. order", "Layanan", "Customer", "Kurir", "Bintang", "Tag", "Komentar", "Tanggal rating (WIB)"], ...items.map(x => [wib(x.order_created), x.order_code, svc[x.service] || x.service, x.customer_name, x.courier_name, x.rating, tagLabels(x.tags), x.comment, wib(x.created_at)])];
       const csv = "﻿" + rows.map(rw => rw.map(esc).join(",")).join("\r\n");
       return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=HGTrans_rating_" + q.from + "_" + q.to + (star ? "_" + star + "bintang" : "") + ".csv", "cache-control": "no-store" } });
     }
