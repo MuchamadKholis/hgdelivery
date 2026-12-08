@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/styles.css?v=20261208-5">
+  <link rel="stylesheet" href="/styles.css?v=20261208-7">
 </head>
 <body>
   <header class="top">
@@ -114,7 +114,7 @@
               <div class="route-box">
                 <div class="location-block" data-loc="pickup">
                   <div class="location-heading">
-                    <span class="pin pin-a">A</span><b>Lokasi jemput</b>
+                    <span class="pin pin-a">Start</span><b>Lokasi jemput</b>
                     <button type="button" class="link-btn" data-gps="pickup">◎ Lokasi saya</button>
                   </div>
                   <div class="search-box">
@@ -135,7 +135,7 @@
 
                 <div class="location-block" data-loc="destination">
                   <div class="location-heading">
-                    <span class="pin pin-b">B</span><b>Lokasi tujuan</b>
+                    <span class="pin pin-b">Destination</span><b>Lokasi tujuan</b>
                     <button type="button" class="link-btn" data-gps="destination">◎ Lokasi saya</button>
                   </div>
                   <div class="search-box">
@@ -156,8 +156,8 @@
               <div class="map-tools">
                 <span class="muted">Ketuk peta untuk pindahkan titik</span>
                 <div class="segmented small">
-                  <button type="button" class="active" data-pin-target="pickup">A Jemput</button>
-                  <button type="button" data-pin-target="destination">B Tujuan</button>
+                  <button type="button" class="active" data-pin-target="pickup">Start</button>
+                  <button type="button" data-pin-target="destination">Destination</button>
                 </div>
               </div>
               <div id="map" class="map">
@@ -369,7 +369,7 @@
       <section id="orders" class="view" hidden>
         <div class="panel">
           <div class="section-head">
-            <div><h2>Orders</h2><p class="muted">Pantau status pesanan dan tindak lanjuti order.</p></div>
+            <div><h2 id="ordersTitle">Orders</h2><p id="ordersSub" class="muted">Pantau status pesanan dan tindak lanjuti order.</p></div>
             <button id="refresh" class="secondary compact" type="button">↻ Refresh</button>
           </div>
           <div class="segmented admin-order-views admin-only" hidden>
@@ -434,6 +434,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/app.js?v=20261208-5"></script>
+  <script src="/app.js?v=20261208-7"></script>
 </body>
 </html>
