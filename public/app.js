@@ -513,7 +513,7 @@ async function loadOrders(){
  try{
   const d=await api("/api/orders");if(renderId!==ordersRenderSequence)return;
   let orders=d.orders||[];if(adminOrderView==='ACTIVE')orders=orders.filter(o=>isActiveFor(o,me?.role));else if(adminOrderView==='HISTORY')orders=orders.filter(o=>!isActiveFor(o,me?.role));const sf=$("#filterService")?.value||"ALL",st=$("#filterStatus")?.value||"ALL",from=$("#filterDateFrom")?.value||"",to=$("#filterDateTo")?.value||"";
-  if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);if(from)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)>=from);if(to)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)<=to);
+  if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);const useDate=adminOrderView!=="ACTIVE";["#filterDateFrom","#filterDateTo"].forEach(id=>{const f=$(id)?.closest("label")||$(id)?.parentElement;if(f)f.hidden=!useDate});if(useDate&&from)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)>=from);if(useDate&&to)orders=orders.filter(o=>String(o.created_at||"").slice(0,10)<=to);
   let couriers=[];if(me.role==="ADMIN"){const ud=await api("/api/admin/users");couriers=(ud.users||[]).filter(x=>x.role==="COURIER"&&x.active)}if(renderId!==ordersRenderSequence)return;
   root.replaceChildren();const totalPages=Math.max(1,Math.ceil(orders.length/ordersPageSize));ordersPage=Math.min(ordersPage,totalPages);const pageItems=orders.slice((ordersPage-1)*ordersPageSize,ordersPage*ordersPageSize);if(!orders.length){$('#orderPagination')?.replaceChildren();root.innerHTML='<div class="empty">Belum ada order untuk filter ini.</div>';return}
   const labels=STATUS_LABEL;
