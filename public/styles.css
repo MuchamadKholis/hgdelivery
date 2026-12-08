@@ -585,7 +585,7 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#6
 .leader li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--line-2)}
 .leader li:first-child{border-top:0}
 .rank{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;background:var(--surface-2);color:var(--ink-2)}
-.rank.top{background:var(--brand-900);color:#fff}
+.rank.rank-top{background:var(--brand-900);color:#fff}
 .who{display:grid;gap:2px;min-width:0}
 .who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .leader-bar{height:6px;border-radius:3px;background:var(--line-2);margin-top:4px;overflow:hidden}
@@ -749,3 +749,13 @@ a.btn-link:hover{border-color:var(--brand-600);color:var(--brand-700)}
 .order-card.flash{animation:cardFlash 1.6s ease-out}
 @keyframes cardFlash{0%,30%{box-shadow:0 0 0 3px var(--lime)}100%{box-shadow:var(--sh-1)}}
 @media (max-width:640px){.bell-panel{top:64px;left:12px;right:12px;width:auto;max-height:calc(100vh - 64px - var(--nav-h,64px) - 20px)}.top-actions{gap:8px}}
+
+/* ---------- header ringkas: ikon keluar, teks tidak terpotong/bertumpuk ---------- */
+.brand>div{min-width:0}
+.brand b,.brand small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{display:grid;place-items:center;width:40px;height:40px;padding:0;min-height:0;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#fff;cursor:pointer;box-shadow:none;flex:none}
+.icon-btn:hover{background:rgba(255,255,255,.12)}
+.icon-btn:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.top-actions{flex:none}
+@media (max-width:640px){.top-inner{gap:10px}.mark-logo{height:34px}.brand{gap:8px}.brand b{font-size:15px}.brand small{font-size:10.5px}.bell-btn,.icon-btn{width:38px;height:38px}.role-chip{padding:4px 8px;font-size:10px}}
+@media (max-width:380px){.brand small,.role-chip{display:none}}
