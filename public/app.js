@@ -7,10 +7,11 @@ async function loadRoleDashboard(){
  root.hidden=false;history.hidden=false;
  try{
   const [d,summary]=await Promise.all([api("/api/orders"),api("/api/account/dashboard")]),orders=d.orders||[],active=orders.filter(o=>!["SUCCESS","CANCEL"].includes(o.status)),done=orders.filter(o=>["SUCCESS","CANCEL"].includes(o.status)),m=summary.metrics||{};
-  const money=Number(me.role==="COURIER"?m.total_income:m.total_payment)||0;const items=[["Total Order",m.total_orders??orders.length],["Active Order",m.active_orders??active.length],["History",m.history_orders??done.length],[me.role==="COURIER"?"Total Earnings":"Total Payment",rupiah(money)]];
+  const money=Number(me.role==="COURIER"?m.total_income:m.total_payment)||0;const items=[["Total order",m.total_orders??orders.length],["Order aktif",m.active_orders??active.length],["Riwayat",m.history_orders??done.length],[me.role==="COURIER"?"Total pendapatan":"Total pembayaran",rupiah(money)]];if(me.role==="COURIER")items.push(["Rating dari customer",m.rating_count?Number(m.avg_rating).toLocaleString("id-ID",{maximumFractionDigits:1})+" ★ ("+m.rating_count+")":"Belum ada"]);
   root.replaceChildren();items.forEach(([label,value])=>{const card=document.createElement("article");card.className="metric";const small=document.createElement("small");small.textContent=label;const strong=document.createElement("strong");strong.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value);card.append(small,strong);root.append(card)});
-  history.replaceChildren();const heading=document.createElement("h2");heading.textContent="History";history.append(heading);let page=1;const size=5;
-  const render=()=>{history.querySelectorAll(".history-row,.pagination").forEach(x=>x.remove());const rows=done.slice((page-1)*size,page*size);if(!rows.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="Belum ada riwayat order.";history.append(empty);return}rows.forEach(o=>{const row=document.createElement("article");row.className="history-row";const b=document.createElement("b");b.textContent=o.order_code+" · "+o.status;const p=document.createElement("p");p.textContent=(o.pickup_label||"")+" → "+(o.destination_label||"");const moneyLine=document.createElement("p");moneyLine.textContent=(me.role==="COURIER"?"Pendapatan: ":"Pembayaran: ")+rupiah(me.role==="COURIER"?(o.courier_share||0):(o.total_payment||o.price||0));row.append(b,p,moneyLine);history.append(row)});const pager=document.createElement("div");pager.className="pagination";const prev=document.createElement("button");prev.className="secondary";prev.textContent="Sebelumnya";prev.disabled=page===1;prev.onclick=()=>{page--;render()};const next=document.createElement("button");next.className="secondary";next.textContent="Berikutnya";next.disabled=page*size>=done.length;next.onclick=()=>{page++;render()};pager.append(prev,next);history.append(pager)};render();
+  history.replaceChildren();const heading=document.createElement("h2");heading.textContent="Riwayat";history.append(heading);
+  const unrated=me.role==="CUSTOMER"?done.filter(o=>o.status==="SUCCESS"&&!o.rating).length:0;if(unrated){const nb=document.createElement("p");nb.className="rate-nudge";nb.textContent="⭐ Ada "+unrated+" order selesai yang belum kamu nilai. Beri rating di bawah ya.";history.append(nb)}let page=1;const size=5;
+  const render=()=>{history.querySelectorAll(".history-row,.pagination,.history-empty").forEach(x=>x.remove());const rows=done.slice((page-1)*size,page*size);if(!rows.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="Belum ada riwayat order.";history.append(empty);return}rows.forEach(o=>{const row=document.createElement("article");row.className="history-row";const b=document.createElement("b");b.textContent=o.order_code+" · "+(STATUS_LABEL[o.status]||o.status);const p=document.createElement("p");p.textContent=(o.pickup_label||"")+" → "+(o.destination_label||"");const moneyLine=document.createElement("p");moneyLine.textContent=(me.role==="COURIER"?"Pendapatan: ":"Pembayaran: ")+rupiah(me.role==="COURIER"?(o.courier_share||0):(o.total_payment||o.price||0));row.append(b,p,moneyLine);if(o.status==="SUCCESS")row.append(ratingBlock(o));history.append(row)});const pager=document.createElement("div");pager.className="pagination";const prev=document.createElement("button");prev.className="secondary";prev.textContent="Sebelumnya";prev.disabled=page===1;prev.onclick=()=>{page--;render()};const next=document.createElement("button");next.className="secondary";next.textContent="Berikutnya";next.disabled=page*size>=done.length;next.onclick=()=>{page++;render()};pager.append(prev,next);history.append(pager)};render();
  }catch(e){root.textContent="Ringkasan akun belum dapat dimuat."}
 }
 async function exportOrders(){
@@ -21,7 +22,7 @@ async function exportOrders(){
  const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="HGTrans_Orders_"+(from||"all")+"_"+(to||"all")+".csv";document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);msg.textContent="Export berhasil diunduh.";
  }catch(e){msg.textContent=e.message}
 }
-async function loadDashboard(){renderAvailabilityBanner();const root=$("#dashboardMetrics");try{const d=await api("/api/admin/dashboard"),m=d.metrics;root.replaceChildren();const items=[["Total order",m.total_orders],["Perlu ditinjau",m.waiting_orders],["Sedang berjalan",m.active_orders],["Selesai",m.completed_orders],["Kurir aktif",m.active_couriers],["Customer aktif",m.active_customers],["Total pendapatan",rupiah(m.total_revenue)],["Bayar kurir",rupiah(m.courier_payout)],["Bersih perusahaan",rupiah(m.company_net)]];items.forEach(([label,value])=>{const card=document.createElement("div");card.className="metric";const name=document.createElement("small");name.textContent=label;const number=document.createElement("strong");number.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value??"0");card.append(name,number);root.append(card)})}catch(e){root.textContent="Ringkasan dashboard belum dapat dimuat: "+e.message}}
+async function loadDashboard(){renderAvailabilityBanner();renderAdminDashboard();return;const root=$("#dashboardMetrics");try{const d=await api("/api/admin/dashboard"),m=d.metrics;root.replaceChildren();const items=[["Total order",m.total_orders],["Perlu ditinjau",m.waiting_orders],["Sedang berjalan",m.active_orders],["Selesai",m.completed_orders],["Kurir aktif",m.active_couriers],["Customer aktif",m.active_customers],["Total pendapatan",rupiah(m.total_revenue)],["Bayar kurir",rupiah(m.courier_payout)],["Bersih perusahaan",rupiah(m.company_net)]];items.forEach(([label,value])=>{const card=document.createElement("div");card.className="metric";const name=document.createElement("small");name.textContent=label;const number=document.createElement("strong");number.textContent=typeof value==="number"?value.toLocaleString("id-ID"):String(value??"0");card.append(name,number);root.append(card)})}catch(e){root.textContent="Ringkasan dashboard belum dapat dimuat: "+e.message}}
 let activePin="pickup";
 
 /* ---------- penyedia peta: Google Maps (jika key tersedia) atau OpenStreetMap/Leaflet ---------- */
@@ -292,6 +293,128 @@ async function renderAvailabilityBanner(){
 }
 
 function applyPricingAccess(){const can=!!me?.can_manage_pricing;const add=$("#addPricingButton");if(add)add.hidden=!can;const f=$("#pricingForm");if(f&&!can)f.hidden=true;const n=$("#pricingLockNote");if(n)n.hidden=can}
+
+function openUserEdit(u){
+ const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
+ const dlg=el("dialog","qris-dialog user-edit-dialog"),form=el("form");form.method="dialog";
+ const field=(label,name,val,type,extra)=>{const l=el("label",null,label),i=el("input");i.name=name;i.value=val||"";if(type)i.type=type;Object.assign(i,extra||{});l.append(i);return l};
+ const role={ADMIN:"Admin",COURIER:"Kurir",CUSTOMER:"Customer"}[u.role]||u.role;
+ form.append(el("h3",null,"Edit akun "+role),field("Nama *","name",u.name,"text",{required:true,maxLength:100}),field("Email *","email",u.email,"email",{required:true,maxLength:254,readOnly:!!u.is_owner}),field("No. telepon / WhatsApp","phone",u.phone,"tel",{maxLength:30,placeholder:"0812xxxxxxxx"}));
+ if(u.is_owner)form.append(el("p","muted","Email akun Pemilik mengikuti secret OWNER_EMAIL, jadi tidak bisa diganti di sini."));
+ const msg=el("p","form-message");msg.setAttribute("role","status");
+ const actions=el("div","wa-dialog-actions"),cancel=el("button","ghost","Batal"),save=el("button","primary","Simpan");cancel.type="button";save.type="submit";cancel.onclick=()=>dlg.close();
+ actions.append(cancel,save);form.append(msg,actions);
+ form.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(form));save.disabled=true;msg.textContent="Menyimpan…";try{await api("/api/admin/users/"+encodeURIComponent(u.id),{method:"PATCH",body:JSON.stringify(v)});if(u.id===me.id){me.name=v.name.trim();me.phone=v.phone.trim();me.email=v.email.trim().toLowerCase();$("#welcomeName").textContent=me.name;typeof renderAccount==="function"&&renderAccount()}dlg.close();await loadUsers()}catch(err){msg.textContent=err.message;save.disabled=false}};
+ dlg.append(form);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();form.querySelector("input").focus();
+}
+
+/* ---------- menu titik tiga ---------- */
+function kebabMenu(items,label){
+ const wrap=document.createElement("div");wrap.className="kebab";
+ const btn=document.createElement("button");btn.type="button";btn.className="kebab-btn";btn.setAttribute("aria-haspopup","menu");btn.setAttribute("aria-label","Aksi untuk "+label);btn.textContent="⋮";
+ const menu=document.createElement("div");menu.className="kebab-menu";menu.setAttribute("role","menu");menu.hidden=true;
+ const rank=el=>{const t=el.textContent||"";const i=[/^Edit/,/^Reset/,/CP/,/tarif/,/^(Enable|Disable)/,/^Hapus/].findIndex(r=>r.test(t));return i<0?3.5:i};
+ items=items.slice().sort((a,b)=>rank(a)-rank(b));
+ items.forEach(el=>{if(/^Hapus/.test(el.textContent||""))menu.append(Object.assign(document.createElement("hr"),{className:"kebab-sep"}));el.classList.add("kebab-item");el.setAttribute("role","menuitem");if(el.tagName==="SELECT"){const l=document.createElement("label");l.className="kebab-item kebab-select";l.append(el);menu.append(l)}else menu.append(el);el.addEventListener("click",()=>{if(el.tagName==="BUTTON")close()})});
+ const close=()=>{menu.hidden=true;btn.setAttribute("aria-expanded","false");document.removeEventListener("click",outside,true);window.removeEventListener("scroll",close,true)};
+ const outside=e=>{if(!wrap.contains(e.target)&&!menu.contains(e.target))close()};
+ btn.onclick=()=>{if(!menu.hidden)return close();document.querySelectorAll(".kebab-menu").forEach(m=>m.hidden=true);menu.hidden=false;btn.setAttribute("aria-expanded","true");const r=btn.getBoundingClientRect(),mw=menu.offsetWidth,mh=menu.offsetHeight;menu.style.left=Math.max(8,Math.min(innerWidth-mw-8,r.right-mw))+"px";menu.style.top=(r.bottom+mh+8>innerHeight?Math.max(8,r.top-mh-4):r.bottom+4)+"px";setTimeout(()=>{document.addEventListener("click",outside,true);window.addEventListener("scroll",close,true)});menu.querySelector("button:not(:disabled)")?.focus()};
+ menu.addEventListener("keydown",e=>{if(e.key==="Escape"){close();btn.focus()}});
+ wrap.append(btn);document.body.append(menu);
+ new MutationObserver((_,ob)=>{if(!document.body.contains(wrap)){menu.remove();ob.disconnect()}}).observe(document.body,{childList:true,subtree:true});
+ return wrap;
+}
+/* ---------- rating customer ---------- */
+function stars(n){const r=Math.round(Number(n)||0);return "★".repeat(r)+"☆".repeat(5-r)}
+function ratingBlock(o){
+ const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
+ const box=el("div","rating-box");
+ if(o.rating){box.append(el("span","rating-stars",stars(o.rating)),el("span","muted",o.rating_comment?"“"+o.rating_comment+"”":"Terima kasih atas penilaianmu"));return box}
+ if(me.role!=="CUSTOMER"){box.append(el("span","muted","Belum ada rating"));return box}
+ const open=el("button","secondary compact","☆ Beri rating");open.type="button";box.append(open);
+ open.onclick=()=>{box.replaceChildren();let val=0;const row=el("div","star-picker");row.setAttribute("role","radiogroup");row.setAttribute("aria-label","Pilih bintang");
+  const btns=[1,2,3,4,5].map(i=>{const b=el("button","star-btn","☆");b.type="button";b.setAttribute("aria-label",i+" bintang");b.onclick=()=>{val=i;btns.forEach((x,j)=>{x.textContent=j<i?"★":"☆";x.classList.toggle("on",j<i)});hint.textContent=["","Sangat kurang","Kurang","Cukup","Baik","Sangat baik"][i]};row.append(b);return b});
+  const hint=el("small","muted","Pilih 1–5 bintang"),txt=el("textarea");txt.rows=2;txt.maxLength=500;txt.placeholder="Ceritakan pengalamanmu (opsional)";
+  const send=el("button","primary compact","Kirim rating");send.type="button";const msg=el("small","form-message");
+  send.onclick=async()=>{if(!val){msg.textContent="Pilih bintang dulu.";return}send.disabled=true;try{await api("/api/orders/"+encodeURIComponent(o.id)+"/rating",{method:"POST",body:JSON.stringify({rating:val,comment:txt.value})});o.rating=val;o.rating_comment=txt.value.trim()||null;box.replaceWith(ratingBlock(o));loadRoleDashboard()}catch(e){msg.textContent=e.message;send.disabled=false}};
+  box.append(row,hint,txt,send,msg)};
+ return box;
+}
+/* ---------- dashboard admin ---------- */
+const SVC=[{key:"RIDE_BIKE",label:"HG Ride Bike",short:"Bike",color:"var(--svc-bike)"},{key:"RIDE_CAR",label:"HG Ride Car",short:"Car",color:"var(--svc-car)"},{key:"EXPRESS",label:"HG Express",short:"Express",color:"var(--svc-express)"}];
+let dashRange={preset:"30"};
+const fmtN=n=>Number(n||0).toLocaleString("id-ID");
+const fmtShort=n=>{n=Number(n)||0;return n>=1e9?(n/1e9).toLocaleString("id-ID",{maximumFractionDigits:1})+" M":n>=1e6?(n/1e6).toLocaleString("id-ID",{maximumFractionDigits:1})+" jt":n>=1e3?(n/1e3).toLocaleString("id-ID",{maximumFractionDigits:0})+" rb":String(n)};
+const pct=(a,b)=>b?Math.round(a/b*100):0;
+function dashDates(){const t=todayWIB();if(dashRange.preset==="custom")return[dashRange.from,dashRange.to];if(dashRange.preset==="month")return[t.slice(0,8)+"01",t];const n=Number(dashRange.preset);return[addDays(t,-(n-1)),t]}
+async function renderAdminDashboard(){
+ const root=$("#adminDashboard");if(!root||me?.role!=="ADMIN")return;root.hidden=false;["#dashboardMetrics","#dashboardSummary"].forEach(x=>{const e=$(x);if(e)e.hidden=true});
+ const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
+ if(!root.querySelector(".dash-filters")){
+  const f=el("div","dash-filters");const seg=el("div","segmented dash-presets");
+  [["7","7 hari"],["30","30 hari"],["month","Bulan ini"],["90","90 hari"]].forEach(([v,t])=>{const b=el("button",v===dashRange.preset?"active":"",t);b.type="button";b.dataset.preset=v;b.onclick=()=>{dashRange={preset:v};seg.querySelectorAll("button").forEach(x=>x.classList.toggle("active",x===b));renderAdminDashboard()};seg.append(b)});
+  const fr=el("input");fr.type="date";fr.setAttribute("aria-label","Dari tanggal");const to=el("input");to.type="date";to.setAttribute("aria-label","Sampai tanggal");
+  const custom=()=>{if(fr.value&&to.value&&to.value>=fr.value){dashRange={preset:"custom",from:fr.value,to:to.value};seg.querySelectorAll("button").forEach(x=>x.classList.remove("active"));renderAdminDashboard()}};fr.onchange=to.onchange=custom;
+  const cw=el("div","dash-custom");cw.append(fr,el("span","muted","–"),to);f.append(seg,cw);root.append(f,el("div","dash-body"));
+ }
+ const [from,to]=dashDates();root.querySelector(".dash-custom input:first-child").value=from;root.querySelectorAll(".dash-custom input")[1].value=to;
+ const body=root.querySelector(".dash-body");body.classList.add("loading");
+ let d;try{d=await api("/api/admin/analytics?from="+from+"&to="+to)}catch(e){body.textContent="Dashboard belum dapat dimuat: "+e.message;return}
+ body.classList.remove("loading");body.replaceChildren();
+ // status saat ini
+ const live=el("div","dash-live");[["Perlu tindakan",d.live.need_action,"Order baru, dikonfirmasi, dijadwal ulang"],["Kurir jalan",d.live.on_trip,"Sedang dalam perjalanan"],["Menunggu pembayaran",d.live.awaiting_payment,"Trip selesai, belum lunas"]].forEach(([t,n,h])=>{const c=el("button","live-chip");c.type="button";c.title=h;c.append(el("b",null,fmtN(n)),el("span",null,t));c.onclick=()=>document.querySelector('[data-tab="orders"]')?.click();live.append(c)});
+ body.append(live);
+ // KPI
+ const delta=(cur,prev,money)=>{const s=el("small","kpi-delta");if(!prev&&!cur){s.textContent="—";return s}if(!prev){s.textContent="Baru · periode lalu 0";s.classList.add("up");return s}const ch=Math.round((cur-prev)/prev*100);s.textContent=(ch>0?"▲ ":ch<0?"▼ ":"● ")+Math.abs(ch)+"% vs "+d.days+" hari sebelumnya";s.classList.add(ch>0?"up":ch<0?"down":"flat");s.title="Periode lalu: "+(money?rupiah(prev):fmtN(prev));return s};
+ const kpis=el("div","dash-kpis"),T=d.totals,P=d.previous;
+ const kpi=(label,value,sub,extra)=>{const c=el("article","kpi");c.append(el("small",null,label),el("strong",null,value));if(sub)c.append(sub);if(extra)c.append(el("small","kpi-note",extra));kpis.append(c)};
+ kpi("Total order",fmtN(T.orders),delta(T.orders,P.orders),T.cancelled?fmtN(T.cancelled)+" dibatalkan":"");
+ kpi("Revenue (lunas)",rupiah(T.revenue),delta(T.revenue,P.revenue,true),"Bersih perusahaan "+rupiah(T.company_net));
+ kpi("Order selesai",pct(T.completed,T.orders)+"%",null,fmtN(T.completed)+" dari "+fmtN(T.orders)+" order");
+ kpi("Rating customer",d.ratings.count?Number(d.ratings.avg).toLocaleString("id-ID",{maximumFractionDigits:1})+" ★":"—",null,d.ratings.count?fmtN(d.ratings.count)+" ulasan":"Belum ada ulasan di periode ini");
+ body.append(kpis);
+ // perbandingan layanan
+ const svcSec=el("section","dash-card");svcSec.append(el("h3",null,"Perbandingan layanan"),el("p","muted dash-sub","Jumlah order dan revenue lunas per layanan, "+tglRange(from,to)+"."));
+ const grid=el("div","svc-grid"),totO=d.services.reduce((a,x)=>a+x.orders,0),totR=d.services.reduce((a,x)=>a+x.revenue,0);
+ SVC.forEach(sv=>{const x=d.services.find(y=>y.service===sv.key)||{orders:0,revenue:0,completed:0};const c=el("article","svc-card");c.style.setProperty("--c",sv.color);
+  const h=el("div","svc-head");h.append(el("i","swatch"),el("b",null,sv.label));
+  const share=(label,val,of,text)=>{const w=el("div","share");const top=el("div","share-top");top.append(el("span",null,label),el("b",null,text));const bar=el("div","share-bar");const fill=el("i");fill.style.width=pct(val,of)+"%";bar.append(fill);w.append(top,bar,el("small","muted",pct(val,of)+"% dari total"));w.title=label+" "+sv.label+": "+text+" ("+pct(val,of)+"%)";return w};
+  c.append(h,share("Order",x.orders,totO,fmtN(x.orders)),share("Revenue",x.revenue,totR,rupiah(x.revenue)),el("small","muted",fmtN(x.completed)+" selesai"+(x.cancelled?" · "+fmtN(x.cancelled)+" batal":"")));grid.append(c)});
+ svcSec.append(grid);body.append(svcSec);
+ // tren harian (batang bertumpuk)
+ const trend=el("section","dash-card");const th=el("div","dash-card-head");th.append(el("h3",null,"Order per hari"));const tgl=el("button","link-btn","Lihat tabel");tgl.type="button";th.append(tgl);trend.append(th);
+ const legend=el("div","legend");SVC.forEach(sv=>{const l=el("span");l.style.setProperty("--c",sv.color);l.append(el("i","swatch"),document.createTextNode(sv.label));legend.append(l)});trend.append(legend);
+ const days=[];for(let x=from;x<=to;x=addDays(x,1))days.push(x);
+ const byDay=Object.fromEntries(days.map(x=>[x,{RIDE_BIKE:0,RIDE_CAR:0,EXPRESS:0,rev:0}]));d.daily.forEach(r=>{if(byDay[r.day]){byDay[r.day][r.service]+=r.orders;byDay[r.day].rev+=r.revenue}});
+ const max=Math.max(1,...days.map(x=>SVC.reduce((a,sv)=>a+byDay[x][sv.key],0))),step=max<=5?1:max<=10?2:Math.ceil(max/4/5)*5,top=Math.ceil(max/step)*step;
+ const chart=el("div","stack-chart");const plot=el("div","stack-plot");const axis=el("div","stack-axis");
+ for(let v=0;v<=top;v+=step){const g=el("div","gridline");g.style.bottom=(v/top*100)+"%";g.append(el("span",null,fmtN(v)));plot.append(g)}
+ const tip=el("div","viz-tip");tip.hidden=true;
+ const every=Math.ceil(days.length/(innerWidth<640?6:12));
+ days.forEach((x,i)=>{const col=el("div","stack-col");const tot=SVC.reduce((a,sv)=>a+byDay[x][sv.key],0);const stack=el("div","stack");stack.style.height=(tot/top*100)+"%";
+  SVC.forEach(sv=>{const n=byDay[x][sv.key];if(!n)return;const seg=el("i");seg.style.background=sv.color;seg.style.flexGrow=n;stack.append(seg)});
+  col.append(stack);const lab=el("span","stack-x",i%every===0||i===days.length-1?tglPendek(x):"");axis.append(lab);
+  col.onmouseenter=col.onfocus=()=>{tip.replaceChildren(el("b",null,tanggalID(x)));SVC.forEach(sv=>{const r=el("div","tip-row");r.style.setProperty("--c",sv.color);r.append(el("i","swatch"),el("span",null,sv.label),el("b",null,fmtN(byDay[x][sv.key])));tip.append(r)});tip.append(el("div","tip-total","Total "+fmtN(tot)+" order · revenue "+rupiah(byDay[x].rev)));tip.hidden=false;const pr=chart.getBoundingClientRect(),cr=col.getBoundingClientRect();tip.style.left=Math.max(0,Math.min(pr.width-220,cr.left-pr.left+cr.width/2-110))+"px"};
+  col.onmouseleave=col.onblur=()=>{tip.hidden=true};col.tabIndex=0;col.setAttribute("aria-label",tanggalID(x)+": "+tot+" order");plot.append(col)});
+ chart.append(plot,axis,tip);trend.append(chart);
+ const tbl=el("div","table-wrap dash-table");tbl.hidden=true;tbl.innerHTML="<table><thead><tr><th>Tanggal</th>"+SVC.map(sv=>"<th>"+sv.short+"</th>").join("")+"<th>Total</th><th>Revenue lunas</th></tr></thead><tbody>"+days.slice().reverse().map(x=>{const t=SVC.reduce((a,sv)=>a+byDay[x][sv.key],0);return "<tr><td>"+tglPendek(x)+"</td>"+SVC.map(sv=>"<td>"+fmtN(byDay[x][sv.key])+"</td>").join("")+"<td><b>"+fmtN(t)+"</b></td><td>"+rupiah(byDay[x].rev)+"</td></tr>"}).join("")+"</tbody></table>";
+ tgl.onclick=()=>{tbl.hidden=!tbl.hidden;chart.hidden=!tbl.hidden;legend.hidden=!tbl.hidden;tgl.textContent=tbl.hidden?"Lihat tabel":"Lihat grafik"};trend.append(tbl);body.append(trend);
+ // kurir teratas + rating
+ const two=el("div","dash-two");
+ const cs=el("section","dash-card");cs.append(el("h3",null,"Kurir dengan order terbanyak"),el("p","muted dash-sub","Diurutkan dari order selesai di periode ini."));
+ if(!d.top_couriers.length)cs.append(el("p","muted","Belum ada order yang dikerjakan kurir di periode ini."));
+ else{const maxC=Math.max(1,...d.top_couriers.map(c=>c.completed));const list=el("ol","leader");d.top_couriers.forEach((c,i)=>{const li=el("li");const rank=el("span","rank"+(i<3?" top":""),String(i+1));const who=el("div","who");const nm=el("b",null,c.name);who.append(nm);const meta=el("small","muted",(c.vehicle?(COURIER_VEH[c.vehicle]||c.vehicle):"Kendaraan ?")+(c.deleted?" · akun dihapus":""));who.append(meta);
+  const bar=el("div","leader-bar");const fill=el("i");fill.style.width=(c.completed/maxC*100)+"%";bar.append(fill);who.append(bar);
+  const nums=el("div","nums");nums.append(el("b",null,fmtN(c.completed)+" selesai"),el("small","muted",rupiah(c.earnings)),el("small","rating-mini",c.rating_count?Number(c.avg_rating).toLocaleString("id-ID",{maximumFractionDigits:1})+" ★ ("+c.rating_count+")":"belum dirating"));
+  li.append(rank,who,nums);list.append(li)});cs.append(list)}
+ const rs=el("section","dash-card");rs.append(el("h3",null,"Rating customer"));
+ if(!d.ratings.count){rs.append(el("p","muted","Belum ada rating di periode ini. Customer bisa memberi rating dari menu Riwayat setelah order selesai."))}
+ else{const big=el("div","rating-big");big.append(el("strong",null,Number(d.ratings.avg).toLocaleString("id-ID",{maximumFractionDigits:1})),el("span","rating-stars",stars(d.ratings.avg)),el("small","muted",fmtN(d.ratings.count)+" ulasan"));rs.append(big);
+  const dist=el("div","rating-dist"),mx=Math.max(1,...Object.values(d.ratings.dist));[5,4,3,2,1].forEach(k=>{const n=d.ratings.dist[k]||0;const r=el("div","dist-row");const bar=el("div","dist-bar");const fill=el("i");fill.style.width=(n/mx*100)+"%";bar.append(fill);r.append(el("span",null,k+" ★"),bar,el("b",null,fmtN(n)));r.title=k+" bintang: "+n+" ulasan ("+pct(n,d.ratings.count)+"%)";dist.append(r)});rs.append(dist);
+  const rv=el("div","reviews");d.ratings.recent.forEach(x=>{const it=el("article","review");const h=el("div","review-head");h.append(el("span","rating-stars",stars(x.rating)),el("small","muted",x.order_code+" · kurir "+(x.courier_name||"-")));it.append(h);if(x.comment)it.append(el("p",null,"“"+x.comment+"”"));it.append(el("small","muted",x.customer_name||""));rv.append(it)});rs.append(el("h4",null,"Ulasan terbaru"),rv)}
+ two.append(cs,rs);body.append(two);
+}
+function tglRange(a,b){return a===b?tanggalID(a):tglPendek(a)+" – "+tglPendek(b)+" "+b.slice(0,4)}
 let cpContactsCache=null;
 async function cpContacts(){if(cpContactsCache)return cpContactsCache;try{const d=await api("/api/contacts");cpContactsCache=d.admins||[]}catch{cpContactsCache=[]}return cpContactsCache}
 async function openWaDialog(o,couriers,text){
@@ -338,7 +461,7 @@ async function loadOrders(){
    const sum=document.createElement("summary");sum.textContent=me.role==="ADMIN"?"Detail & tindakan":"Lihat detail";details.append(sum);
    const body=document.createElement("div");body.className="order-detail-body";const grid=document.createElement("div");grid.className="order-info-grid";
    const info=(name,value)=>{const x=document.createElement("div"),a=document.createElement("small"),b=document.createElement("span");a.textContent=name;b.textContent=value||"—";x.append(a,b);grid.append(x)};
-   info("Layanan",serviceName(o));info("Jadwal",String(o.pickup_datetime||"").replace("T"," "));info("No. HP",o.customer_phone);info("Penerima",o.recipient_name);info("Jemput",o.pickup_label);info("Tujuan",o.destination_label);info("Jarak",Number(o.distance_km||0).toFixed(1)+" km");if(me.role!=="CUSTOMER")info("Tarif customer",rupiah(o.total_payment||o.price||0));if(me.role==="COURIER")info("Pendapatan kurir",rupiah(o.courier_share||0));if(me.role==="CUSTOMER")info("Total bayar",rupiah(o.total_payment||o.price||0));if(o.preferred_courier_id&&!o.courier_id)info("Kurir pilihan customer",(o.preferred_courier_name||"-")+(me.role==="CUSTOMER"?" (menunggu konfirmasi admin)":""));info("Metode bayar",o.payment_method);info("Dibuat",o.created_at?new Date(o.created_at+"Z").toLocaleString("id-ID"):"—");
+   info("Layanan",serviceName(o));info("Jadwal",String(o.pickup_datetime||"").replace("T"," "));info("No. HP",o.customer_phone);info("Penerima",o.recipient_name);info("Jemput",o.pickup_label);info("Tujuan",o.destination_label);info("Jarak",Number(o.distance_km||0).toFixed(1)+" km");if(me.role!=="CUSTOMER")info("Tarif customer",rupiah(o.total_payment||o.price||0));if(me.role==="COURIER")info("Pendapatan kurir",rupiah(o.courier_share||0));if(me.role==="CUSTOMER")info("Total bayar",rupiah(o.total_payment||o.price||0));if(o.preferred_courier_id&&!o.courier_id)info("Kurir pilihan customer",(o.preferred_courier_name||"-")+(me.role==="CUSTOMER"?" (menunggu konfirmasi admin)":""));if(o.rating)info("Rating customer","★".repeat(o.rating)+"☆".repeat(5-o.rating)+(o.rating_comment?" · “"+o.rating_comment+"”":""));info("Metode bayar",o.payment_method);info("Dibuat",o.created_at?new Date(o.created_at+"Z").toLocaleString("id-ID"):"—");
    if(me.role==="ADMIN"){info("Bagian kurir",rupiah(o.courier_share||0));info("Bersih perusahaan",rupiah(o.company_share||0))}if(o.notes)info("Catatan",o.notes);body.append(grid);
    const waLines=o.type==="RIDE"?["*HG RIDE — DETAIL ORDER*","Order No: *"+o.order_code+"*","Customer: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Jadwal: "+(o.pickup_datetime||"-"),"Kendaraan: "+vehicleName(o.vehicle)+" ("+(o.passenger_count||1)+" org)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jarak: "+o.distance_km+" km","Total Argo: *"+rupiah(o.total_payment||o.price)+"* ("+(o.payment_method||"Individual")+")",o.notes?"Catatan: "+o.notes:""]:["*HG EXPRESS — DETAIL ORDER*","Order No: *"+o.order_code+"*","Jenis layanan: "+levelName(o),"Pengirim: "+(o.customer_name||"")+" ("+(o.customer_phone||"-")+")","Penerima: "+(o.recipient_name||"-")+" ("+(o.recipient_phone||"-")+")","Barang: "+(o.item_type||"-")+" ("+(o.item_weight_kg||"-")+" kg)","Jemput: "+o.pickup_label,"Tujuan: "+o.destination_label,"Jadwal: "+(o.pickup_datetime||"-"),"Jarak: "+o.distance_km+" km","Total Argo: "+rupiah(o.total_payment||o.price||0)];
    const wa=line(body);wa.classList.add("wa-actions");button(wa,"Salin teks","secondary",async b=>{try{await navigator.clipboard.writeText(waLines.filter(Boolean).join("\n"));b.textContent="Tersalin ✓"}catch{alert("Tidak dapat menyalin teks.")}});
@@ -373,12 +496,14 @@ async function loadUsers(){
    toggle.onclick=async()=>{toggle.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/active",{method:"PATCH",body:JSON.stringify({active:!u.active})});await loadUsers()}catch(e){alert(e.message);toggle.disabled=false}};
    const reset=document.createElement("button");reset.type="button";reset.className="secondary";reset.textContent="Reset Password";
    reset.onclick=async()=>{const password=prompt("Masukkan password baru (minimal 12 karakter) untuk "+u.name+":");if(password===null)return;if(password.length<12){alert("Password minimal 12 karakter.");return}const again=prompt("Ulangi password baru:");if(again===null)return;if(password!==again){alert("Konfirmasi password tidak sama.");return}reset.disabled=true;try{const result=await api("/api/admin/users/"+encodeURIComponent(u.id)+"/password",{method:"POST",body:JSON.stringify({password})});alert(result.message||"Password berhasil direset.")}catch(e){alert(e.message)}finally{reset.disabled=false}};
-   const remove=document.createElement("button");remove.type="button";remove.className="danger";remove.textContent="Delete User";remove.disabled=u.id===me.id;
-   remove.onclick=async()=>{if(!confirm("Hapus akun "+u.name+"? Tindakan ini permanen dan hanya bisa dilakukan jika akun belum memiliki riwayat order."))return;remove.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id),{method:"DELETE"});await loadUsers()}catch(e){alert(e.message);remove.disabled=false}};
+   const edit=document.createElement("button");edit.type="button";edit.className="secondary";edit.textContent="Edit";edit.onclick=()=>openUserEdit(u);
+   const ownerLocked=u.is_owner&&!me.is_owner;if(ownerLocked){edit.disabled=true;edit.title="Akun Pemilik hanya bisa diubah oleh Pemilik sendiri";if(u.active){reset.disabled=true;toggle.disabled=true;reset.title=toggle.title="Akun Pemilik yang aktif hanya bisa diubah oleh Pemilik sendiri"}else{reset.title="Atur password awal Pemilik, lalu tekan Enable"}}
+   const remove=document.createElement("button");remove.type="button";remove.className="danger";remove.textContent="Hapus akun";remove.disabled=u.id===me.id||!!u.is_owner;if(u.is_owner)remove.title="Akun Pemilik tidak bisa dihapus";
+   remove.onclick=async()=>{if(!confirm("Hapus akun "+u.name+"? Akun tidak bisa dipakai login lagi dan hilang dari daftar. Riwayat order tetap tersimpan atas nama "+u.name+"."))return;remove.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id),{method:"DELETE"});await loadUsers()}catch(e){alert(e.message);remove.disabled=false}};
    let vehCell=null;if(u.role==="COURIER"){vehCell=document.createElement("td");const vs=document.createElement("select");vs.className="veh-select"+(u.courier_vehicle?"":" veh-unset");vs.setAttribute("aria-label","Kendaraan kurir "+u.name);if(!u.courier_vehicle)vs.add(new Option("Belum diatur",""));vs.add(new Option("Bike","BIKE"));vs.add(new Option("Car","CAR"));vs.value=u.courier_vehicle||"";vs.onchange=async()=>{if(!vs.value)return;vs.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/vehicle",{method:"PATCH",body:JSON.stringify({vehicle:vs.value})});await loadUsers()}catch(e){alert(e.message);vs.disabled=false}};vehCell.append(vs)}
    if(u.role==="ADMIN"){if(u.is_owner||u.can_manage_pricing){const pb=document.createElement("span");pb.className="pill tarif-pill";pb.textContent=u.is_owner?"Pemilik":"Kelola tarif";nameCell.append(" ",pb)}if(me.is_owner&&!u.is_owner){const pa=document.createElement("button");pa.type="button";pa.className=u.can_manage_pricing?"secondary":"ghost";pa.textContent=u.can_manage_pricing?"Cabut izin tarif":"Beri izin tarif";pa.onclick=async()=>{if(u.can_manage_pricing&&!confirm("Cabut izin ubah tarif dari "+u.name+"?"))return;pa.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/pricing-access",{method:"PATCH",body:JSON.stringify({allow:!u.can_manage_pricing})});await loadUsers()}catch(e){alert(e.message);pa.disabled=false}};actions.append(pa)}}
    if(u.role==="ADMIN"){if(u.is_cp){const badge=document.createElement("span");badge.className="pill cp-pill";badge.textContent="CP WhatsApp";nameCell.append(" ",badge)}const cp=document.createElement("button");cp.type="button";cp.className=u.is_cp?"secondary":"ghost";cp.textContent=u.is_cp?"Lepas CP":"Jadikan CP";cp.title="CP = nomor admin yang muncul saat customer/kurir memilih Kirim WhatsApp ke Admin";cp.onclick=async()=>{cp.disabled=true;try{await api("/api/admin/users/"+encodeURIComponent(u.id)+"/cp",{method:"PATCH",body:JSON.stringify({is_cp:!u.is_cp})});cpContactsCache=null;await loadUsers()}catch(e){alert(e.message);cp.disabled=false}};actions.append(cp)}
-   actions.append(toggle,reset,remove);const actionCell=document.createElement("td");actionCell.append(actions);el.append(...[nameCell,emailCell,phoneCell,vehCell,roleCell,statusCell,actionCell].filter(Boolean));root.querySelector("tbody").append(el)
+   actions.append(edit,toggle,reset,remove);const actionCell=document.createElement("td");actionCell.className="kebab-cell";actionCell.append(kebabMenu([...actions.children],u.name));el.append(...[nameCell,emailCell,phoneCell,vehCell,roleCell,statusCell,actionCell].filter(Boolean));root.querySelector("tbody").append(el)
   })
  }catch(e){$("#userList").textContent=e.message}
 }

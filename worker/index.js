@@ -2,6 +2,7 @@ import{geocodeSearch,geocodeReverse,geocodeResolve}from"./geocode.js";
 import{notifyNewOrder,handleNotifyAdmin}from"./notify.js";
 import{mapsConfig,googleRoute}from"./google.js";
 import{handleCouriers,validatePreferredCourier,vehicleMismatch}from"./couriers.js";
+import{handleAnalytics}from"./analytics.js";
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}});
 const uid=()=>crypto.randomUUID(),hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function sha(s){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))}
@@ -115,7 +116,7 @@ if(r.method==="POST"&&p==="/api/auth/register"){
  return json({ok:true,user:{id,name:b.name.trim(),email,phone,role:"CUSTOMER"}},201,{"set-cookie":cookie(token,604800)});
 }
 if(r.method==="POST"&&p==="/api/auth/logout"){const t=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);if(t)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":cookie("",0)})}
-const user=await userFrom(r,env);if(p==="/api/auth/me"&&r.method==="GET")return user?json({user}):json({error:"Unauthorized"},401);if(!user)return json({error:"Silakan login"},401);if(p==="/api/account/dashboard"&&r.method==="GET"){if(user.role==="COURIER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN courier_share ELSE 0 END),0) total_income FROM orders WHERE courier_id=?").bind(user.id).first();return json({metrics:m})}if(user.role==="CUSTOMER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN total_payment ELSE 0 END),0) total_payment FROM orders WHERE customer_id=?").bind(user.id).first();return json({metrics:m})}return json({error:"Dashboard khusus customer dan kurir"},403)};if(p==="/api/auth/profile"&&r.method==="PATCH"){const b=await body(r),name=String(b?.name||"").trim(),email=String(b?.email||"").trim().toLowerCase(),phone=typeof b?.phone==="string"?b.phone.trim().slice(0,30):"";if(name.length<2||name.length>100||!validEmail(email))return json({error:"Nama atau email tidak valid."},400);try{await env.DB.prepare("UPDATE users SET name=?,email=?,phone=? WHERE id=?").bind(name,email,phone||null,user.id).run()}catch{return json({error:"Email sudah digunakan akun lain."},409)}return json({ok:true,user:{...user,name,email,phone:phone||null}})}
+const user=await userFrom(r,env);if(p==="/api/auth/me"&&r.method==="GET")return user?json({user}):json({error:"Unauthorized"},401);if(!user)return json({error:"Silakan login"},401);const ownerGuard=(target)=>isOwner(env,target)&&!user.is_owner?json({error:"Akun Pemilik hanya bisa diubah oleh Pemilik sendiri."},403):null;if(p==="/api/account/dashboard"&&r.method==="GET"){if(user.role==="COURIER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN courier_share ELSE 0 END),0) total_income,(SELECT ROUND(AVG(rating),2) FROM order_ratings WHERE courier_id=?) avg_rating,(SELECT COUNT(*) FROM order_ratings WHERE courier_id=?) rating_count FROM orders WHERE courier_id=?").bind(user.id,user.id,user.id).first();return json({metrics:m})}if(user.role==="CUSTOMER"){const m=await env.DB.prepare("SELECT COUNT(*) total_orders,SUM(CASE WHEN status NOT IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) active_orders,SUM(CASE WHEN status IN ('SUCCESS','CANCEL') THEN 1 ELSE 0 END) history_orders,COALESCE(SUM(CASE WHEN status='SUCCESS' THEN total_payment ELSE 0 END),0) total_payment FROM orders WHERE customer_id=?").bind(user.id).first();return json({metrics:m})}return json({error:"Dashboard khusus customer dan kurir"},403)};if(p==="/api/auth/profile"&&r.method==="PATCH"){const b=await body(r),name=String(b?.name||"").trim(),email=String(b?.email||"").trim().toLowerCase(),phone=typeof b?.phone==="string"?b.phone.trim().slice(0,30):"";if(name.length<2||name.length>100||!validEmail(email))return json({error:"Nama atau email tidak valid."},400);try{await env.DB.prepare("UPDATE users SET name=?,email=?,phone=? WHERE id=?").bind(name,email,phone||null,user.id).run()}catch{return json({error:"Email sudah digunakan akun lain."},409)}return json({ok:true,user:{...user,name,email,phone:phone||null}})}
 if(p==="/api/geocode/search"&&r.method==="GET")return geocodeSearch(u,env,user);
 if(p==="/api/geocode/reverse"&&r.method==="GET")return geocodeReverse(u,env);
 if(p==="/api/geocode/resolve"&&r.method==="GET")return geocodeResolve(u,env,user);
@@ -268,7 +269,7 @@ if(p==="/api/admin/summary"&&r.method==="GET"){
 }
 if(p==="/api/admin/users"&&r.method==="GET"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,courier_vehicle,can_manage_pricing,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
+ let d;try{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,is_cp,courier_vehicle,can_manage_pricing,created_at FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 500").all()}catch{d=await env.DB.prepare("SELECT id,name,email,phone,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500").all()}
  const owners=ownerEmails(env);return json({users:(d.results||[]).map(x=>({...x,is_owner:x.role==="ADMIN"&&owners.includes(String(x.email||"").toLowerCase())}))});
 }
 if(p==="/api/admin/users"&&r.method==="POST"){
@@ -297,8 +298,9 @@ if(p==="/api/auth/password"&&r.method==="POST"){
 const passwordMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/password$/);
 if(passwordMatch&&r.method==="POST"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const b=await body(r),target=await env.DB.prepare("SELECT id,role FROM users WHERE id=?").bind(passwordMatch[1]).first();
+ const b=await body(r),target=await env.DB.prepare("SELECT id,role,email,active FROM users WHERE id=?").bind(passwordMatch[1]).first();
  if(!target)return json({error:"Pengguna tidak ditemukan"},404);
+ if(Number(target.active)===1){const g=ownerGuard(target);if(g)return json({error:"Password akun Pemilik yang aktif hanya bisa diubah oleh Pemilik sendiri (menu Akun)."},403)}
  if(typeof b?.password!=="string"||b.password.length<12||b.password.length>1024)return json({error:"Password baru minimal 12 karakter"},400);
  const currentToken=(r.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("hg_session="))?.slice(11);
  const currentHash=currentToken?await sha(currentToken):"";
@@ -307,25 +309,45 @@ if(passwordMatch&&r.method==="POST"){
  await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'USER_PASSWORD_RESET','USER',?,'Password direset oleh admin')").bind(uid(),user.id,target.id).run();
  return json({ok:true,message:"Password berhasil direset. Sesi perangkat lain telah dikeluarkan."});
 }
+const editUserMatch=p.match(/^\/api\/admin\/users\/([\w-]+)$/);
+if(editUserMatch&&r.method==="PATCH"){
+ if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
+ const b=await body(r),target=await env.DB.prepare("SELECT id,name,email,phone,role,deleted_at FROM users WHERE id=?").bind(editUserMatch[1]).first();
+ if(!target||target.deleted_at)return json({error:"Pengguna tidak ditemukan"},404);
+ {const g=ownerGuard(target);if(g)return g}
+ const name=typeof b?.name==="string"?b.name.trim():"",email=typeof b?.email==="string"?b.email.trim().toLowerCase():"",phone=typeof b?.phone==="string"?b.phone.trim():"";
+ if(name.length<2||name.length>100)return json({error:"Nama 2–100 karakter."},400);
+ if(!validEmail(email))return json({error:"Format email tidak valid."},400);
+ if(phone&&(phone.length>30||phone.replace(/[^0-9]/g,"").length<8))return json({error:"Nomor telepon tidak valid."},400);
+ if(isOwner(env,target)&&email!==String(target.email||"").toLowerCase())return json({error:"Email akun Pemilik tidak bisa diganti dari aplikasi, karena status Pemilik mengikuti email di secret OWNER_EMAIL."},400);
+ const dup=await env.DB.prepare("SELECT id FROM users WHERE lower(email)=? AND id<>?").bind(email,target.id).first();
+ if(dup)return json({error:"Email sudah dipakai akun lain."},409);
+ await env.DB.batch([
+  env.DB.prepare("UPDATE users SET name=?,email=?,phone=? WHERE id=?").bind(name,email,phone||null,target.id),
+  env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?,?)").bind(uid(),user.id,"USER_UPDATED","USER",target.id,"Data akun diubah: "+[target.name!==name?"nama":"",String(target.email||"").toLowerCase()!==email?"email":"",(target.phone||"")!==phone?"telepon":""].filter(Boolean).join(", "))
+ ]);
+ return json({ok:true});
+}
 const deleteUserMatch=p.match(/^\/api\/admin\/users\/([\w-]+)$/);
 if(deleteUserMatch&&r.method==="DELETE"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const target=await env.DB.prepare("SELECT id,role,active FROM users WHERE id=?").bind(deleteUserMatch[1]).first();
- if(!target)return json({error:"Pengguna tidak ditemukan"},404);
+ const target=await env.DB.prepare("SELECT id,name,role,active,email,deleted_at FROM users WHERE id=?").bind(deleteUserMatch[1]).first();
+ if(!target||target.deleted_at)return json({error:"Pengguna tidak ditemukan"},404);
+ if(isOwner(env,target))return json({error:"Akun Pemilik tidak bisa dihapus. Ganti dulu email di secret OWNER_EMAIL kalau memang ingin memindahkan Pemilik."},400);
  if(target.id===user.id)return json({error:"Akun yang sedang digunakan tidak dapat dihapus"},400);
  if(target.role==="ADMIN"){
   const n=await env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='ADMIN' AND active=1").first();
   if(target.active&&n.n<=1)return json({error:"Admin aktif terakhir tidak dapat dihapus"},400);
  }
- const linked=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM orders WHERE customer_id=? OR courier_id=?) n").bind(target.id,target.id).first();
- if(linked.n>0)return json({error:"Akun memiliki riwayat order. Nonaktifkan akun agar riwayat tetap aman."},409);
+ const today=new Date(Date.now()+7*3600e3).toISOString().slice(0,10),rand=hex(crypto.getRandomValues(new Uint8Array(24)));
  await env.DB.batch([
-  env.DB.prepare("UPDATE audit_logs SET actor_id=NULL WHERE actor_id=?").bind(target.id),
-  env.DB.prepare("UPDATE order_events SET actor_id=NULL WHERE actor_id=?").bind(target.id),
-  env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(target.id),
-  env.DB.prepare("DELETE FROM users WHERE id=?").bind(target.id)
+  env.DB.prepare("UPDATE users SET active=0,deleted_at=CURRENT_TIMESTAMP,deleted_email=email,email=?,password_hash=?,is_cp=0,can_manage_pricing=0 WHERE id=?").bind("deleted+"+target.id+"@hgtrans.invalid","deleted:"+rand,target.id),
+  env.DB.prepare("UPDATE orders SET preferred_courier_id=NULL WHERE preferred_courier_id=? AND status IN ('NEW_ORDER','VERIFIED','RESCHEDULE')").bind(target.id),
+  env.DB.prepare("DELETE FROM courier_availability WHERE courier_id=? AND day>=?").bind(target.id,today),
+  env.DB.prepare("DELETE FROM route_quotes WHERE user_id=?").bind(target.id),
+  env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(target.id)
  ]);
- await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'USER_DELETED','USER',?,'Akun dihapus oleh admin')").bind(uid(),user.id,target.id).run();
+ await env.DB.prepare("INSERT INTO audit_logs(id,actor_id,action,entity_type,entity_id,detail) VALUES(?,?,'USER_DELETED','USER',?,?)").bind(uid(),user.id,target.id,"Akun dihapus: "+target.name+" ("+target.email+"); riwayat order tetap tersimpan").run();
  return json({ok:true});
 }
 if(p==="/api/contacts"&&r.method==="GET"){
@@ -361,8 +383,9 @@ if(cpMatch&&r.method==="PATCH"){
 const activeMatch=p.match(/^\/api\/admin\/users\/([\w-]+)\/active$/);
 if(activeMatch&&r.method==="PATCH"){
  if(user.role!=="ADMIN")return json({error:"Hanya admin"},403);
- const b=await body(r),target=await env.DB.prepare("SELECT id,role,active FROM users WHERE id=?").bind(activeMatch[1]).first();
+ const b=await body(r),target=await env.DB.prepare("SELECT id,role,active,email FROM users WHERE id=?").bind(activeMatch[1]).first();
  if(!target)return json({error:"Pengguna tidak ditemukan"},404);
+ if(b?.active===false){const g=ownerGuard(target);if(g)return g}
  if(target.id===user.id&&b?.active===false)return json({error:"Akun admin yang sedang digunakan tidak dapat dinonaktifkan"},400);
  if(typeof b?.active!=="boolean")return json({error:"Status aktif tidak valid"},400);
  if(target.role==="ADMIN"&&b.active===false){
@@ -393,6 +416,7 @@ if(assignMatch&&r.method==="PATCH"){
 }
 {const nr=await handleNotifyAdmin(r,p,env,user,body);if(nr)return nr}
 {const cr=await handleCouriers(r,p,u,env,user,body);if(cr)return cr}
+{const ar=await handleAnalytics(r,p,u,env,user,body);if(ar)return ar}
 if(p==="/api/config/maps"&&r.method==="GET")return mapsConfig(env);
 if(p==="/api/presets"&&r.method==="GET"){
  const d=await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key LIKE 'preset_location:%' ORDER BY setting_key").all();
@@ -445,7 +469,7 @@ if(p==="/api/admin/pricing"&&r.method==="POST"){
  ]);
  return json({ok:true,id},201);
 }
-if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
+if(p==="/api/orders"&&r.method==="GET"){let q=user.role==="ADMIN"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name,rt.rating AS rating,rt.comment AS rating_comment FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id LEFT JOIN order_ratings rt ON rt.order_id=o.id ORDER BY o.created_at DESC LIMIT 200"):user.role==="COURIER"?env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name,rt.rating AS rating,rt.comment AS rating_comment FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id LEFT JOIN order_ratings rt ON rt.order_id=o.id WHERE o.courier_id=? ORDER BY o.created_at DESC LIMIT 200").bind(user.id):env.DB.prepare("SELECT o.*,c.name AS courier_name,c.phone AS courier_phone,(SELECT e.note FROM order_events e WHERE e.order_id=o.id AND e.to_status=o.status AND o.status IN ('CANCEL','RESCHEDULE','PENDING_PAYMENT') ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS status_note,pc.name AS preferred_courier_name,rt.rating AS rating,rt.comment AS rating_comment FROM orders o LEFT JOIN users c ON c.id=o.courier_id LEFT JOIN users pc ON pc.id=o.preferred_courier_id LEFT JOIN order_ratings rt ON rt.order_id=o.id WHERE o.customer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.id);const d=await q.all();const orders=d.results||[];if(user.role==="CUSTOMER")for(const o of orders){delete o.company_share;delete o.courier_share;delete o.courier_rate_per_km;delete o.customer_rate_per_km;delete o.created_by_id;}else if(user.role==="COURIER")for(const o of orders){delete o.company_share;delete o.customer_rate_per_km;delete o.created_by_id;}return json({orders})}
 if(p==="/api/orders"&&r.method==="POST"){
  if(user.role!=="CUSTOMER"&&user.role!=="ADMIN")return json({error:"Hanya customer yang dapat membuat order"},403);
  const b=await body(r),coords=[b?.pickup_lat,b?.pickup_lng,b?.destination_lat,b?.destination_lng];
