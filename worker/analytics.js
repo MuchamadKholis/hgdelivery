@@ -9,6 +9,9 @@ const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toI
 const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 // tanggal order dihitung dalam WIB dari created_at (UTC)
 const DAY = "date(datetime(o.created_at,'+7 hours'))";
+// rentang tanggal WIB → batas created_at (UTC) supaya indeks orders(created_at) terpakai, bukan membaca semua order
+const RANGE = "o.created_at >= datetime(?,'-7 hours') AND o.created_at < datetime(?,'+1 day','-7 hours')";
+const RANGE_X = RANGE.replace(/o\.created_at/g, "x.created_at");
 const SERVICE = "CASE WHEN o.type='SEND' THEN 'EXPRESS' WHEN o.vehicle='Mobil' THEN 'RIDE_CAR' ELSE 'RIDE_BIKE' END";
 
 // tag cepat ala Gojek/Grab: pujian untuk 4-5 bintang, keluhan untuk 1-3 bintang
@@ -82,7 +85,7 @@ export async function handleAnalytics(r, p, u, env, user, body) {
     const q = rangeOf(u); if (q.error) return json({ error: q.error }, 400);
     const star = Number(u.searchParams.get("rating") || 0), lim = p.endsWith("export") ? 5000 : Math.min(200, Number(u.searchParams.get("limit") || 50));
     const courier = u.searchParams.get("courier_id");
-    let sql = "SELECT rt.created_at,o.created_at order_created,o.order_code," + SERVICE + " service,o.customer_name,c.name courier_name,rt.rating,rt.comment,rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + DAY + " BETWEEN ? AND ?";
+    let sql = "SELECT rt.created_at,o.created_at order_created,o.order_code," + SERVICE + " service,o.customer_name,c.name courier_name,rt.rating,rt.comment,rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + RANGE;
     const args = [q.from, q.to];
     if (star >= 1 && star <= 5) { sql += " AND rt.rating=?"; args.push(star); }
     if (courier) { sql += " AND rt.courier_id=?"; args.push(courier); }
@@ -106,8 +109,8 @@ export async function handleAnalytics(r, p, u, env, user, body) {
     const c = await env.DB.prepare("SELECT id,name,phone,courier_vehicle vehicle,deleted_at IS NOT NULL AS deleted,active FROM users WHERE id=? AND role='COURIER'").bind(cm[1]).first();
     if (!c) return json({ error: "Kurir tidak ditemukan" }, 404);
     const [orders, ratings] = await Promise.all([
-      env.DB.prepare("SELECT o.id,o.order_code,o.created_at,o.pickup_datetime," + SERVICE + " service,o.status,o.total_payment,o.courier_share,o.customer_name,o.pickup_label,o.destination_label,rt.rating FROM orders o LEFT JOIN order_ratings rt ON rt.order_id=o.id WHERE o.courier_id=? AND " + DAY + " BETWEEN ? AND ? ORDER BY o.created_at DESC LIMIT 300").bind(c.id, q.from, q.to).all(),
-      env.DB.prepare("SELECT o.order_code,o.customer_name,rt.rating,rt.comment,rt.tags,rt.created_at FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.courier_id=? AND " + DAY + " BETWEEN ? AND ? ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 300").bind(c.id, q.from, q.to).all()
+      env.DB.prepare("SELECT o.id,o.order_code,o.created_at,o.pickup_datetime," + SERVICE + " service,o.status,o.total_payment,o.courier_share,o.customer_name,o.pickup_label,o.destination_label,rt.rating FROM orders o LEFT JOIN order_ratings rt ON rt.order_id=o.id WHERE o.courier_id=? AND " + RANGE + " ORDER BY o.created_at DESC LIMIT 300").bind(c.id, q.from, q.to).all(),
+      env.DB.prepare("SELECT o.order_code,o.customer_name,rt.rating,rt.comment,rt.tags,rt.created_at FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.courier_id=? AND " + RANGE + " ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 300").bind(c.id, q.from, q.to).all()
     ]);
     const os = orders.results || [], rs = summarize(ratings.results || []);
     const done = os.filter(o => o.status === "SUCCESS");
@@ -122,21 +125,22 @@ export async function handleAnalytics(r, p, u, env, user, body) {
     const span = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
     if (span > 366) return json({ error: "Rentang maksimal 366 hari" }, 400);
     const pTo = addDays(from, -1), pFrom = addDays(from, -span);
-    const totalsSql = "SELECT COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,SUM(CASE WHEN o.status='CANCEL' THEN 1 ELSE 0 END) cancelled,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.company_share ELSE 0 END),0) company_net,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.courier_share ELSE 0 END),0) courier_payout FROM orders o WHERE " + DAY + " BETWEEN ? AND ?";
-    const [totals, prev, bySvc, daily, couriers, rAgg, rDist, rRecent, live, rTags, stuck] = await Promise.all([
-      env.DB.prepare(totalsSql).bind(from, to).first(),
-      env.DB.prepare(totalsSql).bind(pFrom, pTo).first(),
-      env.DB.prepare("SELECT " + SERVICE + " service,COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,SUM(CASE WHEN o.status='CANCEL' THEN 1 ELSE 0 END) cancelled,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue FROM orders o WHERE " + DAY + " BETWEEN ? AND ? GROUP BY 1").bind(from, to).all(),
-      env.DB.prepare("SELECT " + DAY + " day," + SERVICE + " service,COUNT(*) orders,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue FROM orders o WHERE " + DAY + " BETWEEN ? AND ? AND o.status<>'CANCEL' GROUP BY 1,2 ORDER BY 1").bind(from, to).all(),
-      env.DB.prepare("SELECT c.id,c.name,c.courier_vehicle vehicle,c.deleted_at IS NOT NULL AS deleted,COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.courier_share ELSE 0 END),0) earnings,(SELECT ROUND(AVG(rt.rating),2) FROM order_ratings rt JOIN orders x ON x.id=rt.order_id WHERE rt.courier_id=c.id AND date(datetime(x.created_at,'+7 hours')) BETWEEN ? AND ?) avg_rating,(SELECT COUNT(*) FROM order_ratings rt JOIN orders x ON x.id=rt.order_id WHERE rt.courier_id=c.id AND date(datetime(x.created_at,'+7 hours')) BETWEEN ? AND ?) rating_count FROM orders o JOIN users c ON c.id=o.courier_id WHERE " + DAY + " BETWEEN ? AND ? AND o.status<>'CANCEL' GROUP BY c.id ORDER BY completed DESC,orders DESC,earnings DESC LIMIT 10").bind(from, to, from, to, from, to).all(),
-      env.DB.prepare("SELECT COUNT(*) n,ROUND(AVG(rt.rating),2) avg FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE " + DAY + " BETWEEN ? AND ?").bind(from, to).first(),
-      env.DB.prepare("SELECT rt.rating,COUNT(*) n FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE " + DAY + " BETWEEN ? AND ? GROUP BY 1").bind(from, to).all(),
-      env.DB.prepare("SELECT o.order_code,rt.rating,rt.comment,rt.tags,rt.created_at,o.customer_name,c.name courier_name FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + DAY + " BETWEEN ? AND ? ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 6").bind(from, to).all(),
-      env.DB.prepare("SELECT SUM(CASE WHEN status IN ('NEW_ORDER','VERIFIED','RESCHEDULE') THEN 1 ELSE 0 END) need_action,SUM(CASE WHEN status IN ('ON_TRIP','PROCESS') THEN 1 ELSE 0 END) on_trip,SUM(CASE WHEN status IN ('TRIP_COMPLETED','PENDING_PAYMENT') THEN 1 ELSE 0 END) awaiting_payment FROM orders").first(),
-      env.DB.prepare("SELECT rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.tags IS NOT NULL AND " + DAY + " BETWEEN ? AND ?").bind(from, to).all(),
-      // order macet: kurir jalan lebih dari 24 jam tanpa perubahan
-      env.DB.prepare("SELECT o.id,o.order_code,o.updated_at,o.pickup_datetime,c.name courier_name FROM orders o LEFT JOIN users c ON c.id=o.courier_id WHERE o.status IN ('ON_TRIP','PROCESS') AND o.updated_at < datetime('now','-24 hours') ORDER BY o.updated_at LIMIT 20").all()
+    const totalsSql = "SELECT COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,SUM(CASE WHEN o.status='CANCEL' THEN 1 ELSE 0 END) cancelled,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.company_share ELSE 0 END),0) company_net,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.courier_share ELSE 0 END),0) courier_payout FROM orders o WHERE " + RANGE;
+    // semua query dikirim sekaligus dalam satu panggilan ke database (D1 batch)
+    const res = await env.DB.batch([
+      env.DB.prepare(totalsSql).bind(from, to),
+      env.DB.prepare(totalsSql).bind(pFrom, pTo),
+      env.DB.prepare("SELECT " + SERVICE + " service,COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,SUM(CASE WHEN o.status='CANCEL' THEN 1 ELSE 0 END) cancelled,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue FROM orders o WHERE " + RANGE + " GROUP BY 1").bind(from, to),
+      env.DB.prepare("SELECT " + DAY + " day," + SERVICE + " service,COUNT(*) orders,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.total_payment ELSE 0 END),0) revenue FROM orders o WHERE " + RANGE + " AND o.status<>'CANCEL' GROUP BY 1,2 ORDER BY 1").bind(from, to),
+      env.DB.prepare("SELECT c.id,c.name,c.courier_vehicle vehicle,c.deleted_at IS NOT NULL AS deleted,COUNT(*) orders,SUM(CASE WHEN o.status='SUCCESS' THEN 1 ELSE 0 END) completed,COALESCE(SUM(CASE WHEN o.status='SUCCESS' THEN o.courier_share ELSE 0 END),0) earnings,(SELECT ROUND(AVG(rt.rating),2) FROM order_ratings rt JOIN orders x ON x.id=rt.order_id WHERE rt.courier_id=c.id AND " + RANGE_X + ") avg_rating,(SELECT COUNT(*) FROM order_ratings rt JOIN orders x ON x.id=rt.order_id WHERE rt.courier_id=c.id AND " + RANGE_X + ") rating_count FROM orders o JOIN users c ON c.id=o.courier_id WHERE " + RANGE + " AND o.status<>'CANCEL' GROUP BY c.id ORDER BY completed DESC,orders DESC,earnings DESC LIMIT 10").bind(from, to, from, to, from, to),
+      env.DB.prepare("SELECT COUNT(*) n,ROUND(AVG(rt.rating),2) avg FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE " + RANGE).bind(from, to),
+      env.DB.prepare("SELECT rt.rating,COUNT(*) n FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE " + RANGE + " GROUP BY 1").bind(from, to),
+      env.DB.prepare("SELECT o.order_code,rt.rating,rt.comment,rt.tags,rt.created_at,o.customer_name,c.name courier_name FROM order_ratings rt JOIN orders o ON o.id=rt.order_id LEFT JOIN users c ON c.id=rt.courier_id WHERE " + RANGE + " ORDER BY rt.created_at DESC,rt.rowid DESC LIMIT 6").bind(from, to),
+      env.DB.prepare("SELECT SUM(CASE WHEN status IN ('NEW_ORDER','VERIFIED','RESCHEDULE') THEN 1 ELSE 0 END) need_action,SUM(CASE WHEN status IN ('ON_TRIP','PROCESS') THEN 1 ELSE 0 END) on_trip,SUM(CASE WHEN status IN ('TRIP_COMPLETED','PENDING_PAYMENT') THEN 1 ELSE 0 END) awaiting_payment FROM orders"),
+      env.DB.prepare("SELECT rt.tags FROM order_ratings rt JOIN orders o ON o.id=rt.order_id WHERE rt.tags IS NOT NULL AND " + RANGE).bind(from, to)
     ]);
+    const one = x => (x.results || [])[0] || null;
+    const [totals, prev, bySvc, daily, couriers, rAgg, rDist, rRecent, live, rTags] = [one(res[0]), one(res[1]), res[2], res[3], res[4], one(res[5]), res[6], res[7], one(res[8]), res[9]];
     const tagCount = {};
     for (const x of rTags.results || []) for (const t of tagList(x.tags)) tagCount[t] = (tagCount[t] || 0) + 1;
     const dist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -151,8 +155,7 @@ export async function handleAnalytics(r, p, u, env, user, body) {
       totals: num(totals), services, live: num(live),
       daily: (daily.results || []).map(x => ({ day: x.day, service: x.service, orders: Number(x.orders), revenue: Number(x.revenue) })),
       top_couriers: (couriers.results || []).map(x => ({ ...x, deleted: !!x.deleted, orders: Number(x.orders), completed: Number(x.completed), earnings: Number(x.earnings), avg_rating: x.avg_rating == null ? null : Number(x.avg_rating), rating_count: Number(x.rating_count || 0) })),
-      ratings: { count: Number(rAgg?.n || 0), avg: rAgg?.avg == null ? null : Number(rAgg.avg), dist, tags: tagCount, recent: rRecent.results || [] },
-      stuck: stuck.results || []
+      ratings: { count: Number(rAgg?.n || 0), avg: rAgg?.avg == null ? null : Number(rAgg.avg), dist, tags: tagCount, recent: rRecent.results || [] }
     });
   }
   return null;

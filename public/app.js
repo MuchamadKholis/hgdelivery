@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s);let me=null;let publicPricing={};const maps={};const defaults={pickup:[-6.3422,106.7383],destination:[-6.2966,106.7124]};
-async function api(path,opt={}){const r=await fetch(path,{...opt,credentials:"same-origin",headers:{"content-type":"application/json",...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok){const e=Error(d.error||"Permintaan gagal");e.diagnostic=d.diagnostic;throw e}return d}
+async function api(path,opt={}){if(opt.method&&opt.method!=="GET"&&typeof _shared!=="undefined")_shared.clear();const r=await fetch(path,{...opt,credentials:"same-origin",headers:{"content-type":"application/json",...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok){const e=Error(d.error||"Permintaan gagal");e.diagnostic=d.diagnostic;throw e}return d}
 async function loadPresetOptions(){try{const d=await api("/api/presets"),locations=d.locations||[];["pickup","destination"].forEach(key=>{const sel=$("#"+key+"Preset");if(!sel)return;sel.hidden=!locations.length;sel.replaceChildren(new Option("★ Lokasi tersimpan…",""));locations.forEach(loc=>sel.add(new Option(loc.name,loc.id)));sel.onchange=()=>{const loc=locations.find(x=>x.id===sel.value);sel.value="";if(!loc)return;pilihLokasi(key,{name:loc.name,display_name:loc.address,lat:loc.lat,lon:loc.lng})}})}catch{}}
 function start(user){me=user;$("#login").hidden=true;$("#app").hidden=false;document.querySelectorAll("#app > section").forEach(s=>s.hidden=s.id!=="dashboard");document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab==="dashboard"));$("#welcomeName").textContent=user.name;$("#userbar").textContent=({ADMIN:"Admin",COURIER:"Kurir",CUSTOMER:"Customer"})[user.role]||user.role;$("#logout").hidden=false;$("#welcomeDate").textContent=new Date().toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long"}).toUpperCase();$("#profileName").value=user.name||"";$("#profilePhone").value=user.phone||"";$("#profileEmail").value=user.email||"";renderAccount();document.querySelectorAll(".admin-only").forEach(x=>x.hidden=user.role!=="ADMIN");setupHistoryLabels(user);$("#customerNameInput").value=user.name||"";$("#customerPhoneInput").value=user.phone||"";$("#customerEmailInput").value=user.email||"";if(user.role==="COURIER"){document.querySelector('[data-tab="new"]').hidden=true;$("#new").hidden=true;}setDefaultOrderDates();const dt=new Date(Date.now()+15*60000);dt.setMinutes(dt.getMinutes()-dt.getTimezoneOffset());$("#pickupDateTimeInput").value=dt.toISOString().slice(0,16);updateFare();loadAvailableCouriers();initMaps();loadPresetOptions();loadOrders();loadPublicPricing();loadRoleDashboard();if(user.role==="ADMIN"){applyPricingAccess();loadDashboard();loadPricing()}notifStart()}
 function setupHistoryLabels(user){
@@ -20,7 +20,7 @@ async function loadRoleDashboard(){
  const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
  const courier=me.role==="COURIER";
  try{
-  const [d,ratings]=await Promise.all([api("/api/orders"),courier?api("/api/account/ratings").catch(()=>null):Promise.resolve(null)]);
+  const [d,ratings]=await Promise.all([apiShared("/api/orders"),courier?api("/api/account/ratings").catch(()=>null):Promise.resolve(null)]);
   const orders=d.orders||[],active=orders.filter(o=>isActiveFor(o,me.role)),done=orders.filter(o=>courier?COURIER_DONE.slice(0,3).includes(o.status):o.status==="SUCCESS");
   const month=todayWIB().slice(0,7),inMonth=o=>String(o.created_at||"").slice(0,7)===month;
   root.replaceChildren();
@@ -354,7 +354,7 @@ $("#availabilityNone")?.addEventListener("click",()=>{availState.days.filter(d=>
 $("#availabilitySave")?.addEventListener("click",async e=>{const b=e.currentTarget,msg=$("#availabilityMessage"),days=availState.days.filter(d=>d>=availState.today);b.disabled=true;msg.textContent="Menyimpan…";try{const r=await api("/api/admin/availability",{method:"PUT",body:JSON.stringify({days:days.map(d=>({date:d,courier_ids:[...availState.sel[d]]}))})});msg.textContent="Tersimpan untuk "+r.days+" tanggal ("+tglPendek(days[0])+" – "+tglPendek(days.at(-1))+").";renderAvailabilityBanner()}catch(err){msg.textContent=err.message}finally{b.disabled=false}});
 async function renderAvailabilityBanner(){
  const box=$("#availabilityBanner");if(box)box.hidden=true;if(me?.role!=="ADMIN")return;
- try{const d=await api("/api/admin/availability?date="+todayWIB());NOTIF.alerts.availability=d.couriers.some(c=>c.available);notifRender()}catch{}
+ try{const d=await apiShared("/api/admin/availability?date="+todayWIB(),5000);NOTIF.alerts.availability=d.couriers.some(c=>c.available);notifRender()}catch{}
 }
 
 function applyPricingAccess(){const can=!!me?.can_manage_pricing;const add=$("#addPricingButton");if(add)add.hidden=!can;const f=$("#pricingForm");if(f&&!can)f.hidden=true;const n=$("#pricingLockNote");if(n)n.hidden=can}
@@ -442,7 +442,7 @@ function reorder(o){
  if(o.type==="SEND"){set("item_type",o.item_type);set("item_weight_kg",o.item_weight_kg);set("recipient_name",o.recipient_name);set("recipient_phone",o.recipient_phone)}
  setTimeout(async()=>{for(const k of ["pickup","destination"]){const lat=Number(o[k+"_lat"]),lng=Number(o[k+"_lng"]);if(!Number.isFinite(lat)||!Number.isFinite(lng))continue;await setPoint(k,lat,lng,false);$("#"+k+"Label").value=o[k+"_label"]||"";const sr=$("#"+k+"Search");if(sr)sr.value=shortAddr(o[k+"_label"])}$("#pickupDateTimeInput")?.focus()},150)}
 function navLinks(o){const w=document.createElement("div");w.className="nav-links";[["pickup","🧭 Ke titik jemput"],["destination","🧭 Ke tujuan"]].forEach(([k,t])=>{const lat=o[k+"_lat"],lng=o[k+"_lng"];if(lat==null||lng==null)return;const a=document.createElement("a");a.className="secondary compact btn-link";a.href="https://www.google.com/maps/dir/?api=1&destination="+lat+","+lng+"&travelmode="+(o.vehicle==="Mobil"?"driving":"two-wheeler");a.target="_blank";a.rel="noopener";a.textContent=t;a.onclick=e=>e.stopPropagation();w.append(a)});return w}
-async function uploadProof(o,file,label){const fd=new FormData();const compressed=await compressProofImage(file);fd.append("file",compressed,"proof.jpg");fd.append("label",label||"Bukti");const r=await fetch("/api/orders/"+encodeURIComponent(o.id)+"/proofs",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Upload gagal");return d}
+async function uploadProof(o,file,label){_shared.clear();const fd=new FormData();const compressed=await compressProofImage(file);fd.append("file",compressed,"proof.jpg");fd.append("label",label||"Bukti");const r=await fetch("/api/orders/"+encodeURIComponent(o.id)+"/proofs",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Upload gagal");return d}
 function openProofDialog(o){
  const el=(tag,cls,t)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(t!=null)x.textContent=t;return x};
  const dlg=el("dialog","qris-dialog proof-dialog");const close=el("button","ghost compact dlg-close","✕");close.type="button";close.setAttribute("aria-label","Tutup");close.onclick=()=>dlg.close();
@@ -608,15 +608,23 @@ async function openWaDialog(o,couriers,text){
  actions.append(cancel,go);dlg.append(title,hint,target,tplSel,cpSel,actions);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();
 }
 let ordersRenderSequence=0;
+// GET yang sama dalam waktu berdekatan cukup dikirim sekali (mis. dashboard & History saat aplikasi dibuka)
+var _shared=new Map();
+function apiShared(url,ttl=3000){const hit=_shared.get(url);if(hit&&Date.now()-hit.t<ttl)return hit.p;const p=api(url).catch(e=>{_shared.delete(url);throw e});_shared.set(url,{t:Date.now(),p});return p}
+function apiSharedClear(prefix){for(const k of [..._shared.keys()])if(k.startsWith(prefix))_shared.delete(k)}
+let _couriers=null;
+async function activeCouriers(){if(_couriers&&Date.now()-_couriers.t<60000)return _couriers.list;const ud=await api("/api/admin/users");const list=(ud.users||[]).filter(x=>x.role==="COURIER"&&x.active);_couriers={t:Date.now(),list};return list}
 async function loadOrders(){
  const renderId=++ordersRenderSequence,root=$("#orderList");
  [...root.querySelectorAll(".order-disclosure[open]")].forEach(x=>openOrderIds.add(x.dataset.orderId));
  try{
-  const d=await api("/api/orders");if(renderId!==ordersRenderSequence)return;
+  {const ft=$("#filterDateTo"),tdy=todayWIB();if(ft&&ft.dataset.manual!=="1"&&ft.value&&ft.value<tdy)ft.value=tdy}
+  let q="";if(me.role==="ADMIN"){const f0=$("#filterDateFrom")?.value||"",t0=$("#filterDateTo")?.value||"";const sf0=$("#filterService")?.value||"ALL",st0=$("#filterStatus")?.value||"ALL";q="?view="+adminOrderView+(adminOrderView!=="ACTIVE"&&f0&&t0?"&from="+f0+"&to="+t0:"")+(sf0!=="ALL"?"&type="+sf0:"")+(st0!=="ALL"?"&status="+encodeURIComponent(st0):"")}
+  const d=await (q?api("/api/orders"+q):apiShared("/api/orders"));if(renderId!==ordersRenderSequence)return;
   let orders=d.orders||[];if(adminOrderView==='ACTIVE')orders=orders.filter(o=>isActiveFor(o,me?.role));else if(adminOrderView==='HISTORY')orders=orders.filter(o=>!isActiveFor(o,me?.role));const sf=$("#filterService")?.value||"ALL",st=$("#filterStatus")?.value||"ALL",from=$("#filterDateFrom")?.value||"",to=$("#filterDateTo")?.value||"";
-  if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);const useDate=adminOrderView!=="ACTIVE";{const ft=$("#filterDateTo"),tdy=todayWIB();if(ft&&ft.dataset.manual!=="1"&&ft.value&&ft.value<tdy)ft.value=tdy}const to2=$("#filterDateTo")?.value||"";["#filterDateFrom","#filterDateTo"].forEach(id=>{const f=$(id)?.closest("label")||$(id)?.parentElement;if(f)f.hidden=!useDate});if(useDate&&from)orders=orders.filter(o=>wibDay(o.created_at)>=from);if(useDate&&to2)orders=orders.filter(o=>wibDay(o.created_at)<=to2);
-  let couriers=[];if(me.role==="ADMIN"){const ud=await api("/api/admin/users");couriers=(ud.users||[]).filter(x=>x.role==="COURIER"&&x.active)}if(renderId!==ordersRenderSequence)return;
-  root.replaceChildren();const totalPages=Math.max(1,Math.ceil(orders.length/ordersPageSize));ordersPage=Math.min(ordersPage,totalPages);const pageItems=orders.slice((ordersPage-1)*ordersPageSize,ordersPage*ordersPageSize);if(!orders.length){$('#orderPagination')?.replaceChildren();root.innerHTML='<div class="empty">Belum ada order untuk filter ini.</div>';return}
+  if(sf!=="ALL")orders=orders.filter(o=>o.type===sf);if(st!=="ALL")orders=orders.filter(o=>o.status===st);const useDate=adminOrderView!=="ACTIVE";const to2=$("#filterDateTo")?.value||"";["#filterDateFrom","#filterDateTo"].forEach(id=>{const f=$(id)?.closest("label")||$(id)?.parentElement;if(f)f.hidden=!useDate});if(useDate&&from)orders=orders.filter(o=>wibDay(o.created_at)>=from);if(useDate&&to2)orders=orders.filter(o=>wibDay(o.created_at)<=to2);
+  let couriers=[];if(me.role==="ADMIN")couriers=await activeCouriers();if(renderId!==ordersRenderSequence)return;
+  root.replaceChildren();if(d.more){const n=document.createElement("p");n.className="muted orders-more";n.textContent="Menampilkan 200 order terbaru. Persempit rentang tanggal atau filter untuk melihat order yang lebih lama.";root.append(n)}const totalPages=Math.max(1,Math.ceil(orders.length/ordersPageSize));ordersPage=Math.min(ordersPage,totalPages);const pageItems=orders.slice((ordersPage-1)*ordersPageSize,ordersPage*ordersPageSize);if(!orders.length){$('#orderPagination')?.replaceChildren();root.innerHTML='<div class="empty">Belum ada order untuk filter ini.</div>';return}
   const labels=STATUS_LABEL;
   const button=(parent,label,cls,fn)=>{const b=document.createElement("button");b.type="button";b.className=cls||"secondary";b.textContent=label;b.onclick=e=>fn(b,e);parent.append(b);return b};
   const line=parent=>{const x=document.createElement("div");x.className="assignline";parent.append(x);return x};
@@ -649,7 +657,7 @@ async function loadOrders(){
 }
 async function compressProofImage(file){try{if(!("createImageBitmap" in window))return file;const bitmap=await createImageBitmap(file),scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.78));return blob&&blob.size<file.size?new File([blob],"proof.jpg",{type:"image/jpeg"}):blob?new File([blob],"proof.jpg",{type:"image/jpeg"}):file}catch{return file}}
 let activeUserRole="ADMIN";
-async function loadUsers(){
+async function loadUsers(){_couriers=null;
  try{
   const d=await api("/api/admin/users"),root=$("#userList");root.replaceChildren();
   const table=document.createElement("div");table.className="table-wrap";table.innerHTML="<table class=\"users-table\"><thead><tr><th>Nama</th><th>Email</th><th>Telepon</th>"+(activeUserRole==="COURIER"?"<th>Kendaraan</th>":"")+"<th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table>";root.append(table);
